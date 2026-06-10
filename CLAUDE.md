@@ -15,6 +15,7 @@ npm run build        # typecheck (tsc --noEmit) + production build
 npm test             # run all tests once (vitest run)
 npx vitest run src/core/math.test.ts   # run a single test file
 npm run typecheck    # tsc --noEmit only
+node scripts/smoke.mjs  # headless browser smoke test (needs `npm run dev` on :5173 + Edge installed)
 ```
 
 Tests live next to their source as `*.test.ts`.

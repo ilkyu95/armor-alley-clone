@@ -1,6 +1,13 @@
+import { EnemyCommander } from './ai/enemyCommander';
+import { Camera } from './core/camera';
+import { Input } from './core/input';
+import { Helicopter } from './entities/helicopter';
+import { drawWorld } from './render/draw';
+import { drawHud, type HudMessage } from './ui/hud';
+import { MAX_ALTITUDE, PRICES, type UnitType } from './world/constants';
+import { World } from './world/world';
 import { clamp } from './core/math';
 
-const WORLD_WIDTH = 8000;
 const UPDATE_HZ = 60;
 const FIXED_DT = 1 / UPDATE_HZ;
 
@@ -14,53 +21,98 @@ function resize(): void {
 window.addEventListener('resize', resize);
 resize();
 
-// M0 placeholder state: a "helicopter" dot drifting across the battlefield
-// to prove the fixed-timestep loop and camera scroll work end to end.
-const state = {
-  heliX: 200,
-  heliY: 200,
-  cameraX: 0,
+const input = new Input();
+input.attach(canvas);
+const camera = new Camera();
+
+let world: World;
+let player: Helicopter;
+let enemy: EnemyCommander;
+let paused = false;
+let message: HudMessage | null = null;
+
+function reset(seed: number): void {
+  world = new World(seed);
+  player = new Helicopter('left', world);
+  world.helicopters.push(player);
+  enemy = new EnemyCommander('right');
+  paused = false;
+  message = null;
+}
+reset(20260610);
+
+function showMessage(text: string): void {
+  message = { text, until: world.time + 2.2 };
+}
+
+const ORDER_KEYS: Array<[string, UnitType]> = [
+  ['KeyT', 'tank'],
+  ['KeyM', 'missileLauncher'],
+  ['KeyV', 'van'],
+  ['KeyI', 'infantry'],
+];
+
+const TYPE_NAME: Record<UnitType, string> = {
+  tank: 'TANK',
+  missileLauncher: 'MISSILE LAUNCHER',
+  van: 'VAN',
+  infantry: 'INFANTRY',
 };
 
 function update(dt: number): void {
-  state.heliX = clamp(state.heliX + 60 * dt, 0, WORLD_WIDTH);
-  state.cameraX = clamp(state.heliX - canvas.width / 2, 0, WORLD_WIDTH - canvas.width);
+  if (input.wasPressed('KeyP', 'Escape')) paused = !paused;
+  if (world.status !== 'playing' && input.wasPressed('KeyR')) {
+    reset((Date.now() & 0xffffff) | 1);
+    input.endTick();
+    return;
+  }
+  if (paused || world.status !== 'playing') {
+    input.endTick();
+    return;
+  }
+
+  // helicopter intents from mouse/keyboard (Armor Alley web controls)
+  const mouse = camera.toWorld(input.mouseX, input.mouseY);
+  player.target.x = mouse.x;
+  player.target.y = clamp(mouse.y, 0, MAX_ALTITUDE);
+  // wasPressed() included so a tap shorter than one update tick still registers
+  player.firingGun =
+    input.isDown('ShiftLeft', 'ShiftRight') ||
+    input.mouseDown ||
+    input.wasPressed('ShiftLeft', 'ShiftRight') ||
+    input.wasClicked();
+  player.droppingBomb =
+    input.isDown('KeyZ', 'ControlLeft', 'ControlRight') ||
+    input.wasPressed('KeyZ', 'ControlLeft', 'ControlRight');
+  if (input.wasPressed('KeyX')) player.requestMissile = true;
+  if (input.wasPressed('Space')) player.requestTrooper = true;
+  if (input.wasPressed('KeyF')) {
+    player.autoFlip = !player.autoFlip;
+    showMessage(`AUTO-FLIP ${player.autoFlip ? 'ON' : 'OFF'}`);
+  }
+
+  for (const [code, type] of ORDER_KEYS) {
+    if (input.wasPressed(code)) {
+      if (world.order('left', type)) {
+        showMessage(`${TYPE_NAME[type]} ORDERED (-${PRICES[type]})`);
+      } else {
+        showMessage(`INSUFFICIENT FUNDS — ${TYPE_NAME[type]} COSTS ${PRICES[type]}`);
+      }
+    }
+  }
+
+  enemy.update(world, dt);
+  world.update(dt);
+
+  if (player.missileFailed) showMessage('NO MISSILE TARGET / OUT OF MISSILES');
+
+  input.endTick();
 }
 
 function render(): void {
-  const w = canvas.width;
-  const h = canvas.height;
-  const groundY = h - 80;
-
-  // sky
-  const sky = ctx.createLinearGradient(0, 0, 0, groundY);
-  sky.addColorStop(0, '#7ec8e3');
-  sky.addColorStop(1, '#cfeef7');
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, w, groundY);
-
-  // ground
-  ctx.fillStyle = '#5a8f3c';
-  ctx.fillRect(0, groundY, w, h - groundY);
-
-  // world-position markers every 500 units so scrolling is visible
-  ctx.fillStyle = '#3c6428';
-  ctx.font = '12px monospace';
-  for (let x = 0; x <= WORLD_WIDTH; x += 500) {
-    const sx = x - state.cameraX;
-    if (sx < -50 || sx > w + 50) continue;
-    ctx.fillRect(sx, groundY - 10, 2, 10);
-    ctx.fillText(String(x), sx + 4, groundY - 2);
-  }
-
-  // placeholder helicopter
-  const hx = state.heliX - state.cameraX;
-  ctx.fillStyle = '#222';
-  ctx.fillRect(hx - 16, state.heliY - 6, 32, 12);
-  ctx.fillRect(hx - 22, state.heliY - 10, 44, 2);
-
-  ctx.fillStyle = '#000';
-  ctx.fillText(`x=${state.heliX.toFixed(0)} cam=${state.cameraX.toFixed(0)}`, 10, 20);
+  camera.update(canvas.width, canvas.height, player.x);
+  drawWorld(ctx, camera, world, canvas.width, canvas.height);
+  drawHud(ctx, camera, world, player, canvas.width, message, paused);
 }
 
 let last = performance.now();

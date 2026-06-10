@@ -1,0 +1,223 @@
+import type { Camera } from '../core/camera';
+import type { Helicopter } from '../entities/helicopter';
+import type { Projectile } from '../entities/projectiles';
+import type { GroundUnit } from '../entities/units';
+import { BASE_X, PAD_HALF_WIDTH, PAD_X, WORLD_WIDTH, type Side } from '../world/constants';
+import type { World } from '../world/world';
+
+export const SIDE_COLOR: Record<Side, string> = { left: '#3b82d9', right: '#c94434' };
+
+export function drawWorld(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera,
+  world: World,
+  width: number,
+  height: number,
+): void {
+  drawBackground(ctx, cam, width, height);
+  drawBases(ctx, cam);
+  for (const u of world.units) drawUnit(ctx, cam, u);
+  for (const h of world.helicopters) if (!h.dead) drawHelicopter(ctx, cam, h);
+  for (const p of world.projectiles) drawProjectile(ctx, cam, p);
+  for (const e of world.explosions) {
+    const t = e.age / e.duration;
+    ctx.globalAlpha = 1 - t;
+    ctx.fillStyle = t < 0.4 ? '#ffd23e' : '#e25822';
+    ctx.beginPath();
+    ctx.arc(cam.sx(e.x), cam.sy(e.y), e.radius * (0.4 + t) * cam.scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawBackground(ctx: CanvasRenderingContext2D, cam: Camera, width: number, height: number): void {
+  const sky = ctx.createLinearGradient(0, 0, 0, cam.groundScreenY);
+  sky.addColorStop(0, '#6fb7dd');
+  sky.addColorStop(1, '#cfeaf5');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, width, cam.groundScreenY);
+
+  ctx.fillStyle = '#5a8f3c';
+  ctx.fillRect(0, cam.groundScreenY, width, height - cam.groundScreenY);
+  ctx.fillStyle = '#4a7a30';
+  ctx.fillRect(0, cam.groundScreenY, width, 3 * cam.scale);
+
+  // distance ticks every 1000 world units
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  for (let x = 0; x <= WORLD_WIDTH; x += 1000) {
+    const sx = cam.sx(x);
+    if (sx < -10 || sx > width + 10) continue;
+    ctx.fillRect(sx, cam.groundScreenY, 2, 8 * cam.scale);
+  }
+}
+
+function drawBases(ctx: CanvasRenderingContext2D, cam: Camera): void {
+  for (const side of ['left', 'right'] as Side[]) {
+    const s = cam.scale;
+    const bx = cam.sx(BASE_X[side]);
+    const gy = cam.groundScreenY;
+    // building
+    ctx.fillStyle = '#7d7464';
+    ctx.fillRect(bx - 45 * s, gy - 40 * s, 90 * s, 40 * s);
+    ctx.fillStyle = '#665e50';
+    ctx.fillRect(bx - 45 * s, gy - 48 * s, 90 * s, 8 * s);
+    // flag
+    ctx.strokeStyle = '#333';
+    ctx.lineWidth = Math.max(1, 2 * s);
+    ctx.beginPath();
+    ctx.moveTo(bx, gy - 48 * s);
+    ctx.lineTo(bx, gy - 86 * s);
+    ctx.stroke();
+    ctx.fillStyle = SIDE_COLOR[side];
+    ctx.fillRect(bx, gy - 86 * s, 26 * s, 14 * s);
+
+    // landing pad
+    const px = cam.sx(PAD_X[side]);
+    ctx.fillStyle = '#555';
+    ctx.fillRect(px - PAD_HALF_WIDTH * s, gy - 4 * s, PAD_HALF_WIDTH * 2 * s, 4 * s);
+    ctx.fillStyle = '#ffd23e';
+    ctx.font = `${Math.max(8, 10 * s)}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.fillText('H', px, gy - 8 * s);
+    ctx.textAlign = 'left';
+  }
+}
+
+function drawUnit(ctx: CanvasRenderingContext2D, cam: Camera, u: GroundUnit): void {
+  const s = cam.scale;
+  const x = cam.sx(u.x);
+  const gy = cam.groundScreenY;
+  const color = SIDE_COLOR[u.side];
+  ctx.fillStyle = color;
+
+  switch (u.type) {
+    case 'tank': {
+      ctx.fillRect(x - 18 * s, gy - 12 * s, 36 * s, 8 * s); // hull
+      ctx.fillRect(x - 8 * s, gy - 17 * s, 16 * s, 6 * s); // turret
+      const dir = u.side === 'left' ? 1 : -1;
+      ctx.fillRect(x + (dir > 0 ? 8 : -24) * s, gy - 15 * s, 16 * s, 2.5 * s); // barrel
+      ctx.fillStyle = '#2c2c2c';
+      ctx.fillRect(x - 18 * s, gy - 5 * s, 36 * s, 5 * s); // treads
+      break;
+    }
+    case 'missileLauncher': {
+      ctx.fillRect(x - 15 * s, gy - 9 * s, 30 * s, 6 * s);
+      ctx.save();
+      ctx.translate(x, gy - 9 * s);
+      ctx.rotate(u.side === 'left' ? -0.6 : 0.6);
+      ctx.fillRect(-3 * s, -14 * s, 6 * s, 14 * s); // tilted missile rack
+      ctx.restore();
+      ctx.fillStyle = '#2c2c2c';
+      ctx.fillRect(x - 15 * s, gy - 4 * s, 30 * s, 4 * s);
+      break;
+    }
+    case 'van': {
+      ctx.fillRect(x - 16 * s, gy - 16 * s, 24 * s, 13 * s); // box
+      ctx.fillRect(x + 8 * s, gy - 11 * s, 8 * s, 8 * s); // cab
+      ctx.fillStyle = '#222';
+      ctx.beginPath();
+      ctx.arc(x - 9 * s, gy - 3 * s, 3 * s, 0, Math.PI * 2);
+      ctx.arc(x + 9 * s, gy - 3 * s, 3 * s, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'infantry': {
+      ctx.fillRect(x - 2 * s, gy - 10 * s, 4 * s, 7 * s); // body
+      ctx.beginPath();
+      ctx.arc(x, gy - 12 * s, 2.5 * s, 0, Math.PI * 2); // head
+      ctx.fill();
+      ctx.fillRect(x - 3 * s, gy - 3 * s, 2 * s, 3 * s); // legs
+      ctx.fillRect(x + 1 * s, gy - 3 * s, 2 * s, 3 * s);
+      break;
+    }
+  }
+
+  // health bar when damaged
+  if (u.hp < u.maxHp) {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(x - 14 * s, gy - 24 * s, 28 * s, 3 * s);
+    ctx.fillStyle = '#3fbf3f';
+    ctx.fillRect(x - 14 * s, gy - 24 * s, 28 * s * Math.max(0, u.hp / u.maxHp), 3 * s);
+  }
+}
+
+function drawHelicopter(ctx: CanvasRenderingContext2D, cam: Camera, h: Helicopter): void {
+  const s = cam.scale;
+  const x = cam.sx(h.x);
+  const y = cam.sy(h.y + h.h / 2); // body center
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(h.facing, 1);
+
+  ctx.fillStyle = SIDE_COLOR[h.side];
+  // fuselage
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 16 * s, 7 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // tail boom + rotor
+  ctx.fillRect(-30 * s, -2 * s, 16 * s, 3 * s);
+  ctx.fillRect(-32 * s, -8 * s, 3 * s, 8 * s);
+  // cockpit window
+  ctx.fillStyle = '#cfeaf5';
+  ctx.beginPath();
+  ctx.ellipse(8 * s, -2 * s, 5 * s, 3.5 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // skids
+  ctx.strokeStyle = '#2c2c2c';
+  ctx.lineWidth = Math.max(1, 1.5 * s);
+  ctx.beginPath();
+  ctx.moveTo(-12 * s, 9 * s);
+  ctx.lineTo(12 * s, 9 * s);
+  ctx.stroke();
+  // main rotor (spin illusion via stretch)
+  ctx.strokeStyle = '#222';
+  ctx.beginPath();
+  ctx.moveTo(-20 * s, -10 * s);
+  ctx.lineTo(20 * s, -10 * s);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawProjectile(ctx: CanvasRenderingContext2D, cam: Camera, p: Projectile): void {
+  const s = cam.scale;
+  const x = cam.sx(p.x);
+  const y = cam.sy(p.y);
+  switch (p.kind) {
+    case 'bullet':
+      ctx.fillStyle = '#ffe28a';
+      ctx.fillRect(x - 2 * s, y - 1 * s, 4 * s, 2 * s);
+      break;
+    case 'shell':
+      ctx.fillStyle = '#333';
+      ctx.fillRect(x - 3 * s, y - 2 * s, 6 * s, 3 * s);
+      break;
+    case 'bomb':
+      ctx.fillStyle = '#222';
+      ctx.beginPath();
+      ctx.ellipse(x, y, 3 * s, 5 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    case 'missile': {
+      const angle = Math.atan2(-p.vy, p.vx); // screen y is inverted
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.fillStyle = '#444';
+      ctx.fillRect(-7 * s, -2 * s, 14 * s, 4 * s);
+      ctx.fillStyle = '#ff9d2e';
+      ctx.fillRect(-12 * s, -1.5 * s, 5 * s, 3 * s); // exhaust
+      ctx.restore();
+      break;
+    }
+    case 'paratrooper':
+      ctx.strokeStyle = '#eee';
+      ctx.lineWidth = Math.max(1, 1.5 * s);
+      ctx.beginPath();
+      ctx.arc(x, y - 10 * s, 8 * s, Math.PI, 0); // canopy
+      ctx.stroke();
+      ctx.fillStyle = SIDE_COLOR[p.side];
+      ctx.fillRect(x - 2 * s, y - 6 * s, 4 * s, 8 * s);
+      break;
+  }
+}
