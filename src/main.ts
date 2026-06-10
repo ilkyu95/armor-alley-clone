@@ -1,12 +1,14 @@
 import { EnemyCommander } from './ai/enemyCommander';
+import { HeliPilot } from './ai/heliPilot';
+import { Sfx } from './audio/sfx';
 import { Camera } from './core/camera';
 import { Input } from './core/input';
+import { clamp } from './core/math';
 import { Helicopter } from './entities/helicopter';
 import { drawWorld } from './render/draw';
-import { drawHud, type HudMessage } from './ui/hud';
-import { MAX_ALTITUDE, PRICES, type UnitType } from './world/constants';
-import { World } from './world/world';
-import { clamp } from './core/math';
+import { drawHud, drawMenu, type HudMessage } from './ui/hud';
+import { MAX_ALTITUDE, PRICES, type Difficulty, type UnitType } from './world/constants';
+import { World, type GameEvent } from './world/world';
 
 const UPDATE_HZ = 60;
 const FIXED_DT = 1 / UPDATE_HZ;
@@ -24,22 +26,34 @@ resize();
 const input = new Input();
 input.attach(canvas);
 const camera = new Camera();
+const sfx = new Sfx();
 
+let phase: 'menu' | 'playing' = 'menu';
+let difficulty: Difficulty = 'normal';
 let world: World;
 let player: Helicopter;
-let enemy: EnemyCommander;
+let commander: EnemyCommander;
+let pilot: HeliPilot;
 let paused = false;
 let message: HudMessage | null = null;
+let shake = 0;
+let jinglePlayed = false;
 
-function reset(seed: number): void {
-  world = new World(seed);
+function newWorld(seed: number): void {
+  world = new World(seed, difficulty);
+  world.loadMap();
   player = new Helicopter('left', world);
   world.helicopters.push(player);
-  enemy = new EnemyCommander('right');
+  const enemyHeli = new Helicopter('right', world);
+  world.helicopters.push(enemyHeli);
+  commander = new EnemyCommander('right');
+  pilot = new HeliPilot(enemyHeli, world.difficulty);
   paused = false;
   message = null;
+  shake = 0;
+  jinglePlayed = false;
 }
-reset(20260610);
+newWorld(20260610); // menu backdrop world; replaced on start
 
 function showMessage(text: string): void {
   message = { text, until: world.time + 2.2 };
@@ -50,6 +64,7 @@ const ORDER_KEYS: Array<[string, UnitType]> = [
   ['KeyM', 'missileLauncher'],
   ['KeyV', 'van'],
   ['KeyI', 'infantry'],
+  ['KeyE', 'engineer'],
 ];
 
 const TYPE_NAME: Record<UnitType, string> = {
@@ -57,12 +72,25 @@ const TYPE_NAME: Record<UnitType, string> = {
   missileLauncher: 'MISSILE LAUNCHER',
   van: 'VAN',
   infantry: 'INFANTRY',
+  engineer: 'ENGINEER',
 };
 
-function update(dt: number): void {
+function updateMenu(): void {
+  if (input.wasPressed('Digit1')) difficulty = 'easy';
+  if (input.wasPressed('Digit2')) difficulty = 'normal';
+  if (input.wasPressed('Digit3')) difficulty = 'hard';
+  if (input.wasClicked()) {
+    sfx.init(); // user gesture unlocks audio
+    newWorld((Date.now() & 0xffffff) | 1);
+    phase = 'playing';
+  }
+  input.endTick();
+}
+
+function updateGame(dt: number): void {
   if (input.wasPressed('KeyP', 'Escape')) paused = !paused;
   if (world.status !== 'playing' && input.wasPressed('KeyR')) {
-    reset((Date.now() & 0xffffff) | 1);
+    phase = 'menu';
     input.endTick();
     return;
   }
@@ -101,18 +129,51 @@ function update(dt: number): void {
     }
   }
 
-  enemy.update(world, dt);
+  commander.update(world, dt);
+  pilot.update(world, dt);
   world.update(dt);
+  handleEvents(world.drainEvents());
 
   if (player.missileFailed) showMessage('NO MISSILE TARGET / OUT OF MISSILES');
 
   input.endTick();
 }
 
+function handleEvents(events: GameEvent[]): void {
+  const viewMin = camera.x - 250;
+  const viewMax = camera.x + camera.viewWidth + 250;
+  for (const e of events) {
+    if (e.type === 'win') {
+      if (!jinglePlayed) {
+        jinglePlayed = true;
+        sfx.jingle(world.status === 'leftWins');
+      }
+      continue;
+    }
+    if (e.x < viewMin || e.x > viewMax) continue; // off-screen: silent
+    sfx.play(e.type);
+    if (e.type === 'explosion') {
+      shake = Math.min(14, shake + 5);
+    }
+  }
+}
+
 function render(): void {
   camera.update(canvas.width, canvas.height, player.x);
+
+  shake *= 0.86;
+  const ox = (Math.random() - 0.5) * shake; // render-only jitter, not game logic
+  const oy = (Math.random() - 0.5) * shake;
+  ctx.save();
+  ctx.translate(ox, oy);
   drawWorld(ctx, camera, world, canvas.width, canvas.height);
-  drawHud(ctx, camera, world, player, canvas.width, message, paused);
+  ctx.restore();
+
+  if (phase === 'menu') {
+    drawMenu(ctx, canvas.width, canvas.height, difficulty);
+  } else {
+    drawHud(ctx, camera, world, player, canvas.width, message, paused);
+  }
 }
 
 let last = performance.now();
@@ -123,7 +184,8 @@ function frame(now: number): void {
   accumulator = Math.min(accumulator + (now - last) / 1000, 0.25);
   last = now;
   while (accumulator >= FIXED_DT) {
-    update(FIXED_DT);
+    if (phase === 'menu') updateMenu();
+    else updateGame(FIXED_DT);
     accumulator -= FIXED_DT;
   }
   render();

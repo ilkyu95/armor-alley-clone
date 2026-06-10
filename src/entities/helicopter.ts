@@ -151,6 +151,7 @@ export class Helicopter implements Damageable {
           HELI_GUN_DAMAGE,
         ),
       );
+      world.events.push({ type: 'gun', x: this.x, y: this.y });
     }
 
     if (this.droppingBomb && this.bombs >= 1 && this.bombCooldown <= 0 && this.y > 20) {
@@ -159,6 +160,7 @@ export class Helicopter implements Damageable {
       world.projectiles.push(
         new Projectile('bomb', this.side, this.x, this.y - 4, this.vx, Math.min(this.vy, 0), BOMB_DAMAGE),
       );
+      world.events.push({ type: 'bomb', x: this.x, y: this.y });
     }
 
     if (this.requestMissile) {
@@ -167,6 +169,7 @@ export class Helicopter implements Damageable {
         if (target) {
           this.missiles--;
           world.projectiles.push(createMissile(this.side, this.x, this.y + this.h / 2, target));
+          world.events.push({ type: 'missile', x: this.x, y: this.y });
         } else {
           this.missileFailed = true;
         }

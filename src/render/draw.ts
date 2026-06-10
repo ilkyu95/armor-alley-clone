@@ -1,11 +1,24 @@
 import type { Camera } from '../core/camera';
 import type { Helicopter } from '../entities/helicopter';
 import type { Projectile } from '../entities/projectiles';
+import type { Balloon, Bunker, Turret } from '../entities/structures';
 import type { GroundUnit } from '../entities/units';
-import { BASE_X, PAD_HALF_WIDTH, PAD_X, WORLD_WIDTH, type Side } from '../world/constants';
+import {
+  BASE_X,
+  PAD_HALF_WIDTH,
+  PAD_X,
+  WORLD_WIDTH,
+  type Side,
+  type StructureSide,
+} from '../world/constants';
 import type { World } from '../world/world';
 
 export const SIDE_COLOR: Record<Side, string> = { left: '#3b82d9', right: '#c94434' };
+const STRUCT_COLOR: Record<StructureSide, string> = {
+  left: '#3b82d9',
+  right: '#c94434',
+  neutral: '#8a8a7a',
+};
 
 export function drawWorld(
   ctx: CanvasRenderingContext2D,
@@ -16,6 +29,9 @@ export function drawWorld(
 ): void {
   drawBackground(ctx, cam, width, height);
   drawBases(ctx, cam);
+  for (const b of world.bunkers) drawBunker(ctx, cam, b);
+  for (const t of world.turrets) drawTurret(ctx, cam, t);
+  for (const b of world.balloons) drawBalloon(ctx, cam, b, world.time);
   for (const u of world.units) drawUnit(ctx, cam, u);
   for (const h of world.helicopters) if (!h.dead) drawHelicopter(ctx, cam, h);
   for (const p of world.projectiles) drawProjectile(ctx, cam, p);
@@ -83,6 +99,93 @@ function drawBases(ctx: CanvasRenderingContext2D, cam: Camera): void {
   }
 }
 
+function drawBunker(ctx: CanvasRenderingContext2D, cam: Camera, b: Bunker): void {
+  const s = cam.scale;
+  const x = cam.sx(b.x);
+  const gy = cam.groundScreenY;
+  if (b.dead) {
+    // rubble mound
+    ctx.fillStyle = '#6b6557';
+    ctx.beginPath();
+    ctx.moveTo(x - 20 * s, gy);
+    ctx.lineTo(x, gy - 8 * s);
+    ctx.lineTo(x + 20 * s, gy);
+    ctx.fill();
+    return;
+  }
+  // dome bunker
+  ctx.fillStyle = '#7d7464';
+  ctx.beginPath();
+  ctx.arc(x, gy, 21 * s, Math.PI, 0);
+  ctx.fill();
+  ctx.fillStyle = '#4a443a';
+  ctx.fillRect(x - 5 * s, gy - 8 * s, 10 * s, 8 * s); // doorway
+  // ownership flag
+  ctx.strokeStyle = '#333';
+  ctx.lineWidth = Math.max(1, 1.5 * s);
+  ctx.beginPath();
+  ctx.moveTo(x + 14 * s, gy - 14 * s);
+  ctx.lineTo(x + 14 * s, gy - 34 * s);
+  ctx.stroke();
+  ctx.fillStyle = STRUCT_COLOR[b.side];
+  ctx.fillRect(x + 14 * s, gy - 34 * s, 13 * s, 8 * s);
+}
+
+function drawTurret(ctx: CanvasRenderingContext2D, cam: Camera, t: Turret): void {
+  const s = cam.scale;
+  const x = cam.sx(t.x);
+  const gy = cam.groundScreenY;
+  const color = t.dead ? '#5a5a5a' : STRUCT_COLOR[t.side];
+  // base pedestal
+  ctx.fillStyle = '#4a443a';
+  ctx.fillRect(x - 9 * s, gy - 12 * s, 18 * s, 12 * s);
+  // rotating head + barrel
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, gy - 14 * s, 7 * s, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.save();
+  ctx.translate(x, gy - 14 * s);
+  ctx.rotate(t.dead ? 0.9 : -0.5); // disabled turret droops
+  ctx.fillRect(0, -1.5 * s, 16 * s, 3 * s);
+  ctx.restore();
+  if (!t.dead && t.hp < t.maxHp) {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(x - 10 * s, gy - 30 * s, 20 * s, 3 * s);
+    ctx.fillStyle = '#3fbf3f';
+    ctx.fillRect(x - 10 * s, gy - 30 * s, 20 * s * (t.hp / t.maxHp), 3 * s);
+  }
+}
+
+function drawBalloon(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera,
+  b: Balloon,
+  time: number,
+): void {
+  if (b.dead) return;
+  const s = cam.scale;
+  const x = cam.sx(b.x);
+  const bob = Math.sin(time * 1.3 + b.x) * 4; // visual only; collision uses b.y
+  const y = cam.sy(b.y + b.h / 2) + bob * s;
+  // tether chain
+  ctx.strokeStyle = 'rgba(40,40,40,0.55)';
+  ctx.lineWidth = Math.max(1, 1 * s);
+  ctx.beginPath();
+  ctx.moveTo(x, y + 12 * s);
+  ctx.lineTo(x, cam.groundScreenY);
+  ctx.stroke();
+  // gas bag + fins
+  ctx.fillStyle = STRUCT_COLOR[b.side];
+  ctx.beginPath();
+  ctx.ellipse(x, y, 14 * s, 10 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.beginPath();
+  ctx.ellipse(x - 12 * s, y, 4 * s, 6 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
 function drawUnit(ctx: CanvasRenderingContext2D, cam: Camera, u: GroundUnit): void {
   const s = cam.scale;
   const x = cam.sx(u.x);
@@ -121,11 +224,15 @@ function drawUnit(ctx: CanvasRenderingContext2D, cam: Camera, u: GroundUnit): vo
       ctx.fill();
       break;
     }
-    case 'infantry': {
+    case 'infantry':
+    case 'engineer': {
       ctx.fillRect(x - 2 * s, gy - 10 * s, 4 * s, 7 * s); // body
+      // engineers wear a yellow hard hat
+      ctx.fillStyle = u.type === 'engineer' ? '#ffd23e' : color;
       ctx.beginPath();
       ctx.arc(x, gy - 12 * s, 2.5 * s, 0, Math.PI * 2); // head
       ctx.fill();
+      ctx.fillStyle = color;
       ctx.fillRect(x - 3 * s, gy - 3 * s, 2 * s, 3 * s); // legs
       ctx.fillRect(x + 1 * s, gy - 3 * s, 2 * s, 3 * s);
       break;

@@ -13,17 +13,24 @@ page.on('console', (m) => {
 
 await page.goto('http://localhost:5173', { waitUntil: 'load' });
 await page.waitForTimeout(1500);
+await page.screenshot({ path: 'scripts/smoke-0-menu.png' });
+
+// start the game from the menu (click; difficulty defaults to normal)
+await page.mouse.move(640, 360);
+await page.mouse.click(640, 360);
+await page.waitForTimeout(500);
 
 // fly the helicopter with the mouse (AA-style control)
 await page.mouse.move(900, 250);
 await page.waitForTimeout(1500);
 
-// fire the gun (Shift), order a tank (T) and a van (V)
+// fire the gun (Shift), order a tank (T), a van (V), an engineer (E)
 await page.keyboard.down('Shift');
 await page.waitForTimeout(700);
 await page.keyboard.up('Shift');
 await page.keyboard.press('t');
 await page.keyboard.press('v');
+await page.keyboard.press('e');
 await page.waitForTimeout(1200);
 
 await page.screenshot({ path: 'scripts/smoke-1.png' });

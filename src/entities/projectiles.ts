@@ -73,7 +73,7 @@ export class Projectile {
 
     if (this.kind === 'paratrooper') return;
 
-    for (const target of world.enemiesOf(this.side)) {
+    for (const target of world.hittablesFor(this.side)) {
       if (target.dead) continue;
       if (hitTest(target, this.x, this.y)) {
         if (this.kind === 'bomb' || this.kind === 'missile') {
@@ -106,7 +106,7 @@ export class Projectile {
   private explode(world: World): void {
     world.addExplosion(this.x, this.y, this.kind === 'bomb' ? 26 : 20);
     const splash = this.kind === 'bomb' ? BOMB_SPLASH : 24;
-    for (const target of world.enemiesOf(this.side)) {
+    for (const target of world.hittablesFor(this.side)) {
       if (target.dead) continue;
       const dx = target.x - this.x;
       const dy = target.y + target.h / 2 - this.y;

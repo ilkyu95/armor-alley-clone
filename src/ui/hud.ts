@@ -11,6 +11,7 @@ const TYPE_LABEL: Record<UnitType, string> = {
   missileLauncher: 'LAUNCHER',
   van: 'VAN',
   infantry: 'INFANTRY',
+  engineer: 'ENGINEER',
 };
 
 export interface HudMessage {
@@ -71,6 +72,22 @@ function drawRadar(ctx: CanvasRenderingContext2D, cam: Camera, world: World, wid
     ctx.fillRect(rx(BASE_X[side]) - 3, midY - 8, 6, 12);
   }
 
+  // structures
+  for (const b of world.bunkers) {
+    if (b.dead) continue;
+    ctx.fillStyle = b.side === 'neutral' ? '#9a9a8a' : SIDE_COLOR[b.side];
+    ctx.fillRect(rx(b.x) - 2, midY - 4, 4, 4);
+  }
+  for (const t of world.turrets) {
+    ctx.fillStyle = t.dead ? '#555' : t.side === 'neutral' ? '#9a9a8a' : SIDE_COLOR[t.side];
+    ctx.fillRect(rx(t.x) - 1.5, midY - 6, 3, 6);
+  }
+  for (const bl of world.balloons) {
+    if (bl.dead) continue;
+    ctx.fillStyle = '#ddd';
+    ctx.fillRect(rx(bl.x) - 1, midY - 12, 2, 2);
+  }
+
   // ground units
   for (const u of world.units) {
     ctx.fillStyle = SIDE_COLOR[u.side];
@@ -115,7 +132,7 @@ function drawFundsAndQueue(ctx: CanvasRenderingContext2D, world: World): void {
   ctx.fillStyle = 'rgba(255,255,255,0.55)';
   ctx.font = '11px monospace';
   ctx.fillText(
-    `ORDER: T tank(${PRICES.tank})  M launcher(${PRICES.missileLauncher})  V van(${PRICES.van})  I infantry(${PRICES.infantry})`,
+    `ORDER: T tank(${PRICES.tank})  M launcher(${PRICES.missileLauncher})  V van(${PRICES.van})  I infantry(${PRICES.infantry})  E engineer(${PRICES.engineer})`,
     10,
     y + 36,
   );
@@ -148,6 +165,46 @@ function drawSupplies(ctx: CanvasRenderingContext2D, h: Helicopter, width: numbe
     ctx.fillStyle = '#ffd23e';
     ctx.fillText(`RESPAWN ${h.respawnTimer.toFixed(1)}s`, x + 90, y);
   }
+}
+
+export function drawMenu(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  difficulty: 'easy' | 'normal' | 'hard',
+): void {
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(0, 0, width, height);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffd23e';
+  ctx.font = 'bold 46px monospace';
+  ctx.fillText('ARMOR ALLEY', width / 2, height / 2 - 110);
+  ctx.fillStyle = '#fff';
+  ctx.font = '15px monospace';
+
+  const lines = [
+    'Mouse: fly helicopter   Shift/Click: gun   Z: bomb   X: smart missile',
+    'Space: paratrooper      T/M/V/I/E: order units      F: auto-flip   P: pause',
+    'Get your VAN to the enemy base to win. Land on the H pad to rearm.',
+  ];
+  lines.forEach((line, i) => ctx.fillText(line, width / 2, height / 2 - 56 + i * 22));
+
+  ctx.font = '17px monospace';
+  const opts: Array<['easy' | 'normal' | 'hard', string]> = [
+    ['easy', '1 EASY'],
+    ['normal', '2 NORMAL'],
+    ['hard', '3 HARD'],
+  ];
+  opts.forEach(([key, label], i) => {
+    ctx.fillStyle = key === difficulty ? '#ffd23e' : 'rgba(255,255,255,0.5)';
+    ctx.fillText(key === difficulty ? `[ ${label} ]` : label, width / 2 + (i - 1) * 170, height / 2 + 40);
+  });
+
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 20px monospace';
+  const blink = Math.floor(performance.now() / 500) % 2 === 0;
+  if (blink) ctx.fillText('CLICK TO START', width / 2, height / 2 + 96);
+  ctx.textAlign = 'left';
 }
 
 function overlay(

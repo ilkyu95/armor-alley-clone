@@ -15,8 +15,11 @@ npm run build        # typecheck (tsc --noEmit) + production build
 npm test             # run all tests once (vitest run)
 npx vitest run src/core/math.test.ts   # run a single test file
 npm run typecheck    # tsc --noEmit only
-node scripts/smoke.mjs  # headless browser smoke test (needs `npm run dev` on :5173 + Edge installed)
+node scripts/smoke.mjs      # headless browser smoke test (needs `npm run dev` on :5173 + Edge installed)
+node scripts/check-dist.mjs # verifies the built dist/index.html works via file://
 ```
+
+`npm run build` emits a single self-contained `dist/index.html` (vite-plugin-singlefile, `base: './'`).
 
 Tests live next to their source as `*.test.ts`.
 

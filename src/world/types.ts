@@ -1,9 +1,9 @@
-import type { Side } from './constants';
+import type { StructureSide } from './constants';
 
 /** Anything projectiles can hit. y is the altitude of the bottom edge; h extends upward. */
 export interface Damageable {
   id: number;
-  side: Side;
+  side: StructureSide;
   x: number;
   y: number;
   w: number;
