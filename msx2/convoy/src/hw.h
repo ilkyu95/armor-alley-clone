@@ -25,6 +25,19 @@ extern u8 mus_a[8], mus_b[8];
 extern u16 sa_p;
 extern s8 sa_d;
 extern volatile u8 sa_t, sn_t;
+#if TARGET == 3
+extern u8 mus_c[8], mus_d[8];
+extern u8 opll;
+extern u16 sb_p;
+extern s8 sb_d;
+extern volatile u8 sb_t;
+extern u8 vram_hi;
+extern volatile u8 scr[3];
+void fm_write(u8 reg, u8 value);
+u8 fm_detect(void);
+void keyi(void);
+u8 vdp_id(void);
+#endif
 
 void wait_vbl(void);
 void vdp_reg(u8 value, u8 reg);

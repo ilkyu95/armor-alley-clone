@@ -117,6 +117,40 @@ def make_blocks():
     blocks.append(b)
     return blocks
 
+# ---- MSX1 (TMS9918) -------------------------------------------------------
+# our palette index -> TMS9918 colour; "T" stays symbolic until the variant
+TMS = {0: 1, 1: 1, 2: 4, 3: 5, 4: 4, 5: 6, 12: 15, 13: 11, 14: 14, 15: 15}
+TMS_TEAM = (3, 9, 14)            # left, right, neutral
+TMS_BG = 4                       # the hills' dark blue behind the structures
+
+def mono_colour(cols):
+    """One TMS colour for a whole sprite: the team colour if it has any."""
+    if TEAM in cols:
+        return TEAM
+    best = max(set(cols), key=cols.count)
+    return {10: 3, 11: 9}.get(best, TMS.get(best, 15))
+
+def strip_data(block, team):
+    """Pre-shifted SCREEN 2 data for a structure without its 8 px margins:
+    4 shifts (0, 2, 4, 6 px), (w - 16)/8 + 1 tile columns, h bytes per
+    column. Each 8x1 cell gets its two most common colours; anything else
+    is drawn in the foreground one."""
+    pats, cols = [], []
+    ncol = (block.w - 16) // 8 + 1
+    for shift in (0, 2, 4, 6):
+        rows = [[BG] * shift + r[8:-8] + [BG] * (8 - shift) for r in block.px]
+        for c in range(ncol):
+            for r in rows:
+                cell = r[c * 8:c * 8 + 8]
+                kinds = sorted(set(cell), key=lambda k: (-cell.count(k), k))
+                # keep the hill colour as background whenever the cell allows it
+                bg = BG if BG in kinds or len(kinds) < 2 else kinds[1]
+                fg = next(k for k in kinds + [15] if k != bg)
+                pats.append(int("".join("0" if k == bg else "1" for k in cell), 2))
+                tms = lambda k: TMS_BG if k == BG else TMS_TEAM[team] if k == T else TMS[k]
+                cols.append(tms(fg) << 4 | tms(bg))
+    return pats, cols
+
 def carray(values, per=16):
     lines = []
     for i in range(0, len(values), per):
@@ -143,12 +177,15 @@ def main(src, out_c, out_h):
     if n > 64:
         sys.exit("more than 64 sprite patterns")
     h += ["", f"#define SPR_BYTES {len(pats)}", "extern const u8 spr_patterns[];",
-          "extern const u8 spr_colors[][16];", ""]
+          "extern const u8 spr_colors[][16];", "extern const u8 spr_col1[];", ""]
     c += ["const u8 spr_patterns[] = {", carray(pats), "};", "",
           f"const u8 spr_colors[][16] = {{"]
     for i in range(0, len(cols), 16):
         c.append("\t{" + ",".join(f"0x{v:02X}" for v in cols[i:i + 16]) + "},")
     c += ["};", ""]
+    mono = [mono_colour(cols[i:i + 16]) for i in range(0, len(cols), 16)]
+    c[-1:] = ["", "#if TARGET == 1", "const u8 spr_col1[] = {" +
+              ",".join(f"0x{v:02X}" for v in mono) + "};", "#endif", ""]
 
     blocks = make_blocks()
     data, table = [], []
@@ -157,9 +194,31 @@ def main(src, out_c, out_h):
         table.append(f"\t{{{len(data)}, {b.w // 2}, {b.h}}},")
         data += b.data()
     h += ["", "typedef struct { u16 offset; u8 wbytes, h; } Blk;",
-          "extern const Blk blks[];", "extern const u8 blk_data[];", "", "#endif"]
-    c += ["const Blk blks[] = {"] + table + ["};", "",
-          "const u8 blk_data[] = {", carray(data), "};"]
+          "extern const Blk blks[];", "extern const u8 blk_data[];", "",
+          "/* MSX1: pre-shifted tile data, one entry per (block, team) */",
+          "typedef struct { u16 pat, col; u8 ncol, h; } Strip;",
+          "extern const Strip strips[];", "extern const u8 strip_bytes[];"]
+    # every block for the left, right and neutral team: strip index = block * 3 + team
+    sbytes, stable = [], []
+    for b in blocks:
+        pat_at = None
+        for team in range(3):
+            p1, c1 = strip_data(b, team)
+            if pat_at is None:
+                pat_at = len(sbytes)
+                sbytes += p1
+            col_at = len(sbytes)
+            if team and c1 == prev_c:
+                col_at = prev_at
+            else:
+                sbytes += c1
+            prev_c, prev_at = c1, col_at
+            stable.append(f"\t{{{pat_at}, {col_at}, {(b.w - 16) // 8 + 1}, {b.h}}},")
+    h += ["", "#endif"]
+    c += ["#if TARGET == 1", "const Strip strips[] = {"] + stable + ["};", "",
+          "const u8 strip_bytes[] = {", carray(sbytes), "};", "#else",
+          "const Blk blks[] = {"] + table + ["};", "",
+          "const u8 blk_data[] = {", carray(data), "};", "#endif"]
     open(out_c, "w").write("\n".join(c) + "\n")
     open(out_h, "w").write("\n".join(h) + "\n")
 

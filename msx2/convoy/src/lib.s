@@ -1,3 +1,5 @@
+; TARGET (1 = MSX1, 2 = MSX2, 3 = MSX2+) is defined by the Makefile, which
+; puts a "TARGET = n" line in front of this file.
 ; Hardware routines for SDCC (z80, __sdcccall(1): 8-bit arg in A, 16-bit in
 ; HL, second arg in L or DE; 8-bit result in A). IX is never touched.
 	.module lib
@@ -25,6 +27,16 @@ _sa_p::		.ds 2		; tone period
 _sa_d::		.ds 1		; signed period change per VBlank
 _sa_t::		.ds 1		; VBlanks left (write this last)
 _sn_t::		.ds 1		; noise VBlanks left
+.ifeq TARGET-3
+_mus_c::	.ds 8		; FM harmony
+_mus_d::	.ds 8		; FM drums
+_opll::		.ds 1		; 1 when an MSX-MUSIC chip was found
+_sb_p::		.ds 2		; second tone effect (PSG channel B, FM mode only)
+_sb_d::		.ds 1
+_sb_t::		.ds 1
+_vram_hi::	.ds 1		; R#14 bits added to every VRAM address (4 = pages 2-3)
+_scr::		.ds 3		; R#25, R#26, R#27 for the playfield
+.endif
 
 	.area _CODE
 
@@ -34,6 +46,20 @@ hook::				; called by the BIOS ISR on every VBlank
 	push de
 	push hl
 	push ix
+.ifeq TARGET-3
+	ld a, #1		; top of the frame: the HUD is not scrolled
+	out (0x99), a
+	ld a, #0x99
+	out (0x99), a
+	xor a
+	out (0x99), a
+	ld a, #0x9A
+	out (0x99), a
+	xor a
+	out (0x99), a
+	ld a, #0x9B
+	out (0x99), a
+.endif
 	ld hl, #_ticks
 	inc (hl)
 	call snd_tick
@@ -53,8 +79,11 @@ hook::				; called by the BIOS ISR on every VBlank
 	ret
 
 ; ---------------------------------------------------------------------------
-; Sound driver, runs inside the VBlank interrupt: two music channels plus the
+; Sound driver, runs inside the VBlank interrupt: music channels plus the
 ; sound effects. Music data: (note, length) pairs, note 0 = rest, 0FFh = loop.
+; PSG: channel A bass (shared with the tone effect), B melody, C noise.
+; MSX2+ with MSX-MUSIC: bass, melody, harmony and drums play on the FM chip
+; and the PSG is left to the effects.
 ; ---------------------------------------------------------------------------
 snd_tick:
 	ld ix, #_mus_a
@@ -63,6 +92,45 @@ snd_tick:
 	ld ix, #_mus_b
 	ld c, #1
 	call chan
+.ifeq TARGET-3
+	ld ix, #_mus_c
+	ld c, #2
+	call chan
+	ld ix, #_mus_d
+	ld c, #3
+	call chan
+	ld a, (_sb_t)		; --- second tone effect on channel B
+	or a
+	jr z, 9$
+	ld hl, (_sb_p)
+	ld a, #2
+	out (0xA0), a
+	ld a, l
+	out (0xA1), a
+	ld a, #3
+	out (0xA0), a
+	ld a, h
+	out (0xA1), a
+	ld a, (_sb_d)
+	ld e, a
+	rlca
+	sbc a, a
+	ld d, a
+	add hl, de
+	ld (_sb_p), hl
+	ld a, (_sb_t)
+	dec a
+	ld (_sb_t), a
+	cp #12
+	jr c, 8$
+	ld a, #12
+8$:	ld e, a
+	ld a, #9
+	out (0xA0), a
+	ld a, e
+	out (0xA1), a
+9$:
+.endif
 	ld a, (_sa_t)		; --- tone effect on channel A
 	or a
 	jr z, 3$
@@ -97,9 +165,14 @@ snd_tick:
 	ld a, b
 	ld (_sa_t), a
 	jr nz, 3$
-	ld ix, #_mus_a		; effect over: give channel A back to the bass
+	ld e, #0		; effect over: give channel A back to the bass
+.ifeq TARGET-3
+	ld a, (_opll)
+	or a
+	jr nz, 2$
+.endif
+	ld ix, #_mus_a
 	ld c, #0
-	ld e, #0
 	ld a, 4 (ix)
 	or 5 (ix)
 	jr z, 2$
@@ -127,7 +200,7 @@ snd_tick:
 	out (0xA1), a
 	ret
 
-chan:				; IX = channel state, C = PSG channel (0 or 1)
+chan:				; IX = channel state, C = channel (0 bass, 1 melody, ...)
 	ld a, 4 (ix)
 	or 5 (ix)
 	ret z
@@ -154,6 +227,11 @@ chan:				; IX = channel state, C = PSG channel (0 or 1)
 2$:	add a, e
 	djnz 2$
 	ld 2 (ix), a
+.ifeq TARGET-3
+	ld a, (_opll)
+	or a
+	jp nz, fm_note
+.endif
 	ld a, d
 	or a
 	jr nz, 3$
@@ -163,7 +241,13 @@ chan:				; IX = channel state, C = PSG channel (0 or 1)
 	ld a, 6 (ix)
 	ld 3 (ix), a
 	jr 5$
-4$:	ld a, 2 (ix)		; envelope: fade a step every 4 VBlanks
+4$:
+.ifeq TARGET-3
+	ld a, (_opll)
+	or a
+	ret nz
+.endif
+	ld a, 2 (ix)		; envelope: fade a step every 4 VBlanks
 	and #3
 	ret nz
 	ld a, 3 (ix)
@@ -203,7 +287,207 @@ setper:				; A = note, C = PSG channel: set the tone period
 	out (0xA1), a
 	ret
 
-; void wait_vbl(void)
+.ifeq TARGET-3
+; ---- MSX-MUSIC (YM2413) ---------------------------------------------------
+; FM channel = music channel (0 bass, 1 melody, 2 harmony); channel 3 is the
+; rhythm section: its "note" is the drum bit mask for register 0Eh.
+fm_note:			; D = note, C = channel
+	ld a, c
+	cp #3
+	jr z, fm_drum
+	add a, #0x20		; key off
+	ld e, #0
+	call fmw
+	ld a, d
+	or a
+	ret z
+	dec a
+	ld b, #2		; note 1 = C2: block 2
+1$:	cp #12
+	jr c, 2$
+	sub #12
+	inc b
+	jr 1$
+2$:	add a, a
+	ld e, a
+	ld d, #0
+	ld hl, #fnum
+	add hl, de
+	ld e, (hl)
+	inc hl
+	ld d, (hl)		; D = F-number bit 8
+	ld a, c
+	add a, #0x10
+	call fmw
+	ld a, b
+	add a, a
+	or d
+	or #0x10		; key on
+	ld e, a
+	ld a, c
+	add a, #0x20
+	jp fmw
+fm_drum:
+	ld a, #0x0E
+	ld e, #0x20
+	call fmw
+	ld a, d
+	or a
+	ret z
+	or #0x20
+	ld e, a
+	ld a, #0x0E
+	jp fmw
+
+fnum:	.dw 172, 183, 194, 205, 217, 230, 244, 258, 274, 290, 307, 326
+
+; void fm_write(u8 reg, u8 value)
+_fm_write::
+	ld e, l
+	di
+	call fmw
+	ei
+	ret
+fmw:				; A = register, E = value; keeps BC, D, HL
+	out (0x7C), a
+	ex (sp), hl		; the chip needs 12 clocks here ...
+	ex (sp), hl
+	ld a, e
+	out (0x7D), a
+	ld a, #5		; ... and 84 after the data
+1$:	dec a
+	jr nz, 1$
+	ret
+
+; u8 fm_detect(void) - looks for an MSX-MUSIC ROM ("....OPLL" at 4018h) in
+; every slot. An external FM-PAC ("PAC2OPLL") gets its ports switched on.
+_fm_detect::
+	push ix
+	ld b, #0		; primary slot
+1$:	ld c, #0		; secondary slot
+2$:	ld hl, #0xFCC1		; EXPTBL
+	ld e, b
+	ld d, #0
+	add hl, de
+	ld a, (hl)
+	and #0x80
+	or b
+	ld e, a
+	ld a, c
+	add a, a
+	add a, a
+	or e
+	ld e, a			; slot id
+	ld hl, #0x401C
+	ld ix, #opllsig
+	ld d, #4
+3$:	push bc
+	push de
+	push hl
+	ld a, e
+	call 0x000C		; RDSLT
+	pop hl
+	pop de
+	pop bc
+	cp 0 (ix)
+	jr nz, 5$
+	inc hl
+	inc ix
+	dec d
+	jr nz, 3$
+	push de			; found: internal ("APRL") or cartridge?
+	ld a, e
+	ld hl, #0x4018
+	call 0x000C
+	pop de
+	cp #0x41		; 'A'
+	jr z, 4$
+	push de
+	ld a, e
+	ld hl, #0x7FF6
+	call 0x000C
+	pop de
+	or #1
+	ld d, a
+	ld a, e
+	ld e, d
+	ld hl, #0x7FF6
+	call 0x0014		; WRSLT
+4$:	ei
+	pop ix
+	ld a, #1
+	ret
+5$:	ld hl, #0xFCC1
+	ld e, b
+	ld d, #0
+	add hl, de
+	bit 7, (hl)
+	jr z, 6$		; not expanded: one pass only
+	inc c
+	ld a, c
+	cp #4
+	jr c, 2$
+6$:	inc b
+	ld a, b
+	cp #4
+	jr c, 1$
+	ei
+	pop ix
+	xor a
+	ret
+opllsig: .ascii "OPLL"
+
+; u8 vdp_id(void) - VDP identification from S#1: 0 = V9938, 2 = V9958
+_vdp_id::
+	di
+	ld a, #1
+	out (0x99), a
+	ld a, #0x8F
+	out (0x99), a
+	in a, (0x99)
+	ld l, a
+	xor a
+	out (0x99), a
+	ld a, #0x8F
+	out (0x99), a
+	ei
+	ld a, l
+	rrca
+	and #0x1F
+	ret
+
+; Called by the BIOS at the start of every interrupt (H.KEYI): on the line
+; interrupt below the HUD, switch the playfield's scroll position on.
+_keyi::
+	ld a, #1
+	out (0x99), a
+	ld a, #0x8F
+	out (0x99), a
+	in a, (0x99)
+	rrca
+	jr nc, 1$
+	ld hl, #_scr
+	ld a, (hl)
+	out (0x99), a
+	ld a, #0x99
+	out (0x99), a
+	inc hl
+	ld a, (hl)
+	out (0x99), a
+	ld a, #0x9A
+	out (0x99), a
+	inc hl
+	ld a, (hl)
+	out (0x99), a
+	ld a, #0x9B
+	out (0x99), a
+1$:	xor a
+	out (0x99), a
+	ld a, #0x8F
+	out (0x99), a
+	ret
+.endif
+
 _wait_vbl::
 	ld hl, #_ticks
 	ld a, (hl)
@@ -224,10 +508,27 @@ _vdp_reg::
 
 ; void vdp_setwrt(u16 addr) - VRAM write address 0..FFFFh. Keeps HL, DE, BC.
 _vdp_setwrt::
+.ifeq TARGET-1
+	di
+	ld a, l
+	out (0x99), a
+	ld a, h
+	and #0x3F
+	or #0x40
+	out (0x99), a
+	ei
+	ret
+.else
 	ld a, h
 	rlca
 	rlca
 	and #3
+.ifeq TARGET-3
+	push hl
+	ld hl, #_vram_hi
+	or (hl)
+	pop hl
+.endif
 	di
 	out (0x99), a
 	ld a, #0x8E
@@ -240,9 +541,26 @@ _vdp_setwrt::
 	out (0x99), a
 	ei
 	ret
+.endif
 
 ; void vdp_write(const u8 *src, u16 count)
 _vdp_write::
+.ifeq TARGET-1
+	; the TMS9918 needs about 29 T-states between two bytes
+	ld c, #0x98
+	ld b, e
+	inc d
+	ld a, e
+	or a
+	jr nz, 1$
+	dec d
+	ret z
+1$:	outi
+	jp nz, 1$
+	dec d
+	jp nz, 1$
+	ret
+.else
 	ld c, #0x98
 	ld a, e
 	or a
@@ -257,6 +575,7 @@ _vdp_write::
 	dec a
 	jr nz, 2$
 	ret
+.endif
 
 ; void vdp_fill(u8 value, u16 count)
 _vdp_fill::
@@ -269,6 +588,7 @@ _vdp_fill::
 	jr nz, 1$
 	ret
 
+.ifne TARGET-1
 ; void vdp_dot2(u8 value, u16 addr) - one byte at addr and at addr + 128
 _vdp_dot2::
 	ld c, a
@@ -339,6 +659,27 @@ pal:	di
 	ei
 	ret
 
+.endif
+
+.ifeq TARGET-1
+; void putc(u8 ch) - writes a font tile at txt_addr (name table). Any colour
+; other than white (FFh) selects the highlighted copy of the font (+64).
+_putc::
+	ld c, a
+	ld a, (_txt_col)
+	inc a
+	jr z, 1$
+	ld a, #64
+1$:	add a, c
+	ld c, a
+	ld hl, (_txt_addr)
+	call _vdp_setwrt
+	inc hl
+	ld (_txt_addr), hl
+	ld a, c
+	out (0x98), a
+	ret
+.else
 ; void putc(u8 ch) - draws an 8x8 BIOS font character at txt_addr (SCREEN 5)
 _putc::
 	ld l, a
@@ -380,6 +721,8 @@ _putc::
 	ld (_txt_addr), hl
 	ret
 
+.endif
+
 ; u8 key_row(u8 row) - keyboard matrix row, 1 bits = pressed
 _key_row::
 	ld b, a
@@ -405,7 +748,11 @@ _psg::
 ; ---------------------------------------------------------------------------
 ; Sprite list building (hot path, so not in C)
 ; ---------------------------------------------------------------------------
+.ifeq TARGET-1
+GROUND_Y = 168
+.else
 GROUND_Y = 184
+.endif
 
 ; void spr(s16 wx) - adds a sprite whose left edge is at world x `wx`, using
 ; spr_top (screen line), spr_pat and spr_kind. Clips against the screen;
@@ -452,6 +799,37 @@ _spr::
 	inc hl
 	ld a, (_spr_pat)
 	ld (hl), a
+.ifeq TARGET-1
+	; sprite mode 1: one colour per sprite, early clock in bit 7
+	inc hl
+	push hl
+	ld a, c
+	and #31
+	ld e, a
+	ld d, #0
+	ld hl, #_spr_col1
+	add hl, de
+	ld a, (hl)
+	inc a
+	jr nz, 4$
+	ld a, c			; team colour
+	rlca
+	rlca
+	rlca
+	and #3
+	ld e, a
+	ld hl, #_team_col
+	add hl, de
+	ld a, (hl)
+	inc a
+4$:	dec a
+	ld e, a
+	ld a, c
+	and #0x80
+	or e
+	pop hl
+	ld (hl), a
+.endif
 	ret
 
 ; void sat_units(void) - Unit is 8 bytes: type, side, x (16 bit), ...
@@ -463,6 +841,9 @@ _sat_units::
 	ld (_spr_top), a
 	ld hl, #_units
 	ld a, (_ground_sprites)
+.ifeq TARGET-1
+	jr 1$			; the order is rotated when the list is sent
+.else
 	cp #8
 	jr c, 1$
 	ld a, (_frame)		; rotate the draw order every other tick
@@ -470,6 +851,7 @@ _sat_units::
 	add a, a
 	add a, a
 	ld e, a
+.endif
 	ld d, #0
 	add hl, de
 1$:	ld b, #16
@@ -595,6 +977,7 @@ _sat_proj::
 	djnz 1$
 	ret
 
+.ifne TARGET-1
 ; void slot_colour(u8 slot, u8 kind) - writes the 16 line colours of a sprite
 ; slot. kind = colour set (bits 0-4) | team (bits 5-6) | early clock (bit 7);
 ; 0FFh entries in spr_colors are replaced by the team colour.
@@ -642,6 +1025,8 @@ _slot_colour::
 	out (0x98), a
 	djnz 1$
 	ret
+
+.endif
 
 ; u8 joy_read(void) - joystick port 1: bit 0 up, 1 down, 2 left, 3 right,
 ; 4 button A, 5 button B (1 = pressed)

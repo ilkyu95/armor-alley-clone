@@ -1,8 +1,13 @@
 /*
- * IRON CONVOY - MSX2 port of the web game in this repository.
+ * IRON CONVOY - MSX port of the web game in this repository.
+ *
+ * One source, three ROMs: TARGET 1 = MSX1 (TMS9918, SCREEN 2 tiles),
+ * 2 = MSX2 (V9938, SCREEN 5), 3 = MSX2+ (V9958 hardware scroll, FM music).
+ * Everything that touches the screen lives in vid_msx1.h / vid_msx2.h /
+ * vid_msx2p.h; the game logic below is shared.
  *
  * Same rules as the TypeScript version (src/ at the repository root), scaled
- * to the MSX2: the battlefield is 2048 px wide (8 screens), altitude 0..140 px,
+ * to the MSX: the battlefield is 2048 px wide (8 screens), altitude 0..140 px,
  * logic runs at 30 Hz (one tick per two VBlanks). Distances and speeds below are the web
  * constants multiplied by 0.256 horizontally and 1/3 vertically.
  */
@@ -16,7 +21,22 @@
 #define NEUTRAL 2
 
 #define WORLD_W 2048
+#if TARGET == 1
+#define GROUND_Y 168		/* 192 lines: HUD below the ground */
+#define HIDE_END 208
+#define HUD_Y1 176
+#define HUD_Y2 184
+#else
 #define GROUND_Y 184
+#define HIDE_END 216
+#define HUD_Y1 8
+#define HUD_Y2 16
+#endif
+#if TARGET == 3
+#define CAMQ(x) (x)		/* the V9958 scrolls by single pixels */
+#else
+#define CAMQ(x) ((x) & ~1)
+#endif
 #define MAX_ALT 140
 #define CAM_MAX (WORLD_W - 256)
 
@@ -29,10 +49,6 @@
 #define BALLOON_ALT 78
 #define TURRET_HP 18
 
-#define SAT 0x7600
-#define SCT 0x7400
-#define SPT 0x7800
-#define HIDE_END 216
 
 enum { U_NONE, U_TANK, U_LAUNCHER, U_VAN, U_INF, U_ENG };
 enum { K_NONE, K_BULLET, K_SHELL, K_BOMB, K_MISSILE, K_PARA };
@@ -91,12 +107,14 @@ typedef struct { u8 blk, team, sx, sy; } Stash;
 #define N_SOBJ 12
 
 /* ---- constants ---------------------------------------------------------- */
+#if TARGET != 1
 static const Stash stash[N_VARIANT] = {
 	{B_BUNKER, 12, 0, 0}, {B_BUNKER, 10, 48, 0}, {B_BUNKER, 11, 96, 0},
 	{B_RUBBLE, 4, 144, 0}, {B_TURRET, 10, 192, 0}, {B_TURRET, 11, 224, 0},
 	{B_TURRET, 14, 192, 16}, {B_BASE, 10, 0, 16}, {B_BASE, 11, 48, 16},
 	{B_PAD, 10, 96, 16}, {B_PAD, 11, 144, 16},
 };
+#endif
 
 static const u8 price[6] = {0, 4, 3, 2, 5, 2};
 static const u16 build_time[6] = {0, 150, 120, 90, 105, 48};	/* ticks */
@@ -114,7 +132,11 @@ static const s16 spawn_x[2] = {56, 1992};
 static const s16 bunker_x[N_BUNKER] = {614, 922, 1126, 1434};
 static const s16 turret_x[N_TURRET] = {306, 872, 1176, 1742};
 static const u8 turret_side0[N_TURRET] = {LEFT, NEUTRAL, NEUTRAL, RIGHT};
+#if TARGET == 1
+const u8 team_col[4] = {3, 9, 14, 14};		/* TMS9918 colours */
+#else
 const u8 team_col[4] = {10, 11, 12, 12};
+#endif
 
 /* difficulty: easy, normal, hard */
 static const u8 d_fund[3] = {68, 48, 36};	/* enemy frames per +1 fund */
@@ -123,25 +145,6 @@ static const u8 d_cmd_span[3] = {75, 60, 42};
 static const u8 d_react[3] = {33, 18, 9};
 static const u8 d_acc[3] = {115, 179, 235};
 static const u16 d_miscd[3] = {390, 240, 150};
-
-static const u8 palette[32] = {
-	0x00, 0x00,	/* 0 black */
-	0x03, 0x01,	/* 1 sky top */
-	0x15, 0x02,	/* 2 sky middle */
-	0x36, 0x04,	/* 3 sky low */
-	0x22, 0x03,	/* 4 hills (background of every structure) */
-	0x31, 0x02,	/* 5 ground */
-	0x52, 0x04,	/* 6-9 ground dashes, cycled to fake scrolling */
-	0x31, 0x02,
-	0x31, 0x02,
-	0x31, 0x02,
-	0x22, 0x06,	/* 10 left team (player) */
-	0x71, 0x02,	/* 11 right team (CPU) */
-	0x55, 0x05,	/* 12 light grey */
-	0x71, 0x06,	/* 13 yellow */
-	0x33, 0x03,	/* 14 dark grey */
-	0x77, 0x07,	/* 15 white */
-};
 
 /* ---- state -------------------------------------------------------------- */
 u8 frame;		/* non-static: used by lib.s */
@@ -190,6 +193,9 @@ static u8 rcnt[3];
 static u16 *rp;
 
 static const u8 *cur_bass, *cur_melody;
+#if TARGET == 3
+static const u8 *cur_c, *cur_d;
+#endif
 static u8 cur_tempo, music_on;
 static u8 shake, tick3, radar_cam;
 
@@ -241,9 +247,28 @@ static void music_stop(void)
 	__asm__("di");
 	mus_a[4] = 0; mus_a[5] = 0;
 	mus_b[4] = 0; mus_b[5] = 0;
+#if TARGET == 3
+	mus_c[4] = 0; mus_c[5] = 0;
+	mus_d[4] = 0; mus_d[5] = 0;
+#endif
 	__asm__("ei");
 	psg(8, 0);
 	psg(9, 0);
+#if TARGET == 3
+	if (opll) {
+		fm_write(0x20, 0);
+		fm_write(0x21, 0);
+		fm_write(0x22, 0);
+		fm_write(0x0E, 0x20);
+	}
+#endif
+}
+
+static void chan_start(u8 *st, const u8 *data, u8 vol)
+{
+	st[0] = st[4] = (u8)(u16)data;
+	st[1] = st[5] = (u8)((u16)data >> 8);
+	st[2] = 1; st[3] = 0; st[6] = vol; st[7] = 0;
 }
 
 static void music_play(const u8 *bass, const u8 *melody, u8 tempo)
@@ -255,12 +280,14 @@ static void music_play(const u8 *bass, const u8 *melody, u8 tempo)
 	if (!music_on) return;
 	__asm__("di");
 	mus_tempo = tempo;
-	mus_a[0] = mus_a[4] = (u8)(u16)bass;
-	mus_a[1] = mus_a[5] = (u8)((u16)bass >> 8);
-	mus_a[2] = 1; mus_a[3] = 0; mus_a[6] = 9; mus_a[7] = 0;
-	mus_b[0] = mus_b[4] = (u8)(u16)melody;
-	mus_b[1] = mus_b[5] = (u8)((u16)melody >> 8);
-	mus_b[2] = 1; mus_b[3] = 0; mus_b[6] = 11; mus_b[7] = 0;
+	chan_start(mus_a, bass, 9);
+	chan_start(mus_b, melody, 11);
+#if TARGET == 3
+	if (opll) {
+		chan_start(mus_c, cur_c, 0);
+		chan_start(mus_d, cur_d, 0);
+	}
+#endif
 	__asm__("ei");
 }
 
@@ -281,7 +308,29 @@ static void sound_init(void)
 	psg(10, 0);
 	psg(6, 16);
 	psg(7, 0x9C);		/* tone on A and B, noise on C */
+#if TARGET == 3
+	opll = fm_detect();
+	if (opll) {
+		static const u8 init[] = {
+			0x0E, 0x20,			/* rhythm mode */
+			0x16, 0x20, 0x17, 0x50, 0x18, 0xC0,
+			0x26, 0x05, 0x27, 0x05, 0x28, 0x01,
+			0x36, 0x01, 0x37, 0x22, 0x38, 0x33,	/* drum volumes */
+			0x30, 0xE1,			/* bass: acoustic bass */
+			0x31, 0x71,			/* melody: trumpet */
+			0x32, 0x95,			/* harmony: horn */
+		};
+		u8 i;
+		for (i = 0; i < sizeof(init); i += 2) fm_write(init[i], init[i + 1]);
+	}
+#endif
 }
+
+#if TARGET == 3
+#define PLAY(n, t) (cur_c = mus_##n##_c, cur_d = mus_##n##_d, music_play(mus_##n##_a, mus_##n##_b, t))
+#else
+#define PLAY(n, t) music_play(mus_##n##_a, mus_##n##_b, t)
+#endif
 
 static void jingle(const u8 *notes)
 {
@@ -299,10 +348,7 @@ static void jingle(const u8 *notes)
 }
 
 /* ---- text --------------------------------------------------------------- */
-static void at(u8 col, u8 y)
-{
-	txt_addr = ((u16)y << 7) + ((u16)col << 2);
-}
+static void at(u8 col, u8 y);
 
 static void print(const char *s)
 {
@@ -325,119 +371,16 @@ static void put3(u8 v)
 	put2(v);
 }
 
-/* ---- VDP ---------------------------------------------------------------- */
-static void fill(u8 x, u8 y, u16 w, u8 h, u8 col)
-{
-	cmd[4] = x; cmd[5] = 0;
-	cmd[6] = y; cmd[7] = 0;
-	cmd[8] = (u8)w; cmd[9] = (u8)(w >> 8);
-	cmd[10] = h; cmd[11] = 0;
-	cmd[12] = (col << 4) | col;
-	cmd[13] = 0;
-	cmd[14] = 0xC0;		/* HMMV */
-	vdp_cmd(cmd);
-}
-
-static void hide_sprites(void)
-{
-	vdp_setwrt(SAT);
-	VDP_DATA = HIDE_END;
-	sat_n = 0;
-	sat[0] = HIDE_END;
-}
-
-static void video_init(void)
-{
-	u8 v, y, x;
-	vdp_reg(0x06, 0);	/* SCREEN 5 */
-	vdp_reg(0x22, 1);	/* display off, VBlank IRQ, 16x16 sprites */
-	vdp_reg(0x1F, 2);
-	vdp_reg(0xEF, 5);	/* SAT 7600h */
-	vdp_reg(0x00, 11);
-	vdp_reg(0x0F, 6);	/* sprite patterns 7800h */
-	vdp_reg(0x00, 7);
-	vdp_reg(0x08, 8);
-	pal = (*(u8 *)0x002B & 0x80) ? 1 : 0;	/* BIOS: bit 7 set = 50 Hz machine */
-	v = pal ? 0x82 : 0x80;		/* 212 lines */
-	*(u8 *)0xFFE8 = v;
-	vdp_reg(v, 9);
-	vdp_reg(0x00, 14);
-	vdp_reg(0x00, 15);
-	vdp_reg(0x00, 23);
-	*(u8 *)0xF3DF = 0x06;
-	*(u8 *)0xF3E0 = 0x62;
-	vdp_pal16(0, palette);
-	vdp_setwrt(SPT);
-	vdp_write(spr_patterns, SPR_BYTES);
-	hide_sprites();
-	for (v = 0; v < 32; v++) slot_kind[v] = 0xFF;
-
-	/* structure graphics go to page 1, one copy per team colour */
-	for (v = 0; v < N_VARIANT; v++) {
-		const Stash *s = &stash[v];
-		const Blk *b = &blks[s->blk];
-		const u8 *p = blk_data + b->offset;
-		u8 t = s->team, thi = t << 4;
-		for (y = 0; y < b->h; y++) {
-			vdp_setwrt(0x8000 + ((u16)(s->sy + y) << 7) + (s->sx >> 1));
-			for (x = b->wbytes; x; x--) {
-				u8 d = *p++;
-				if (!(d & 0xF0)) d |= thi;
-				if (!(d & 0x0F)) d |= t;
-				VDP_DATA = d;
-			}
-		}
-	}
-	vdp_reg(0x62, 1);	/* display on */
-}
-
-static void draw_field(void)
-{
-	static const u8 dash[4] = {0x66, 0x77, 0x88, 0x99};
-	u8 i, x, top;
-	fill(0, 0, 256, 24, 0);
-	fill(0, 24, 256, 72, 1);
-	fill(0, 96, 256, 40, 2);
-	fill(0, 136, 256, 48, 3);
-	rng_s = 0xACE1;
-	top = 150;
-	x = 0;
-	do {			/* far hills: random walk, 4 px columns */
-		top += (rnd() & 7) - 4;
-		if (top < 142) top = 142;
-		if (top > 158) top = 158;
-		fill(x, top, 4, GROUND_Y - top, 4);
-		x += 4;
-	} while (x);
-	fill(0, GROUND_Y, 256, 28, 5);
-	vdp_wait();
-	for (i = 0; i < 40; i++) {	/* stars */
-		u8 sx = rnd(), sy = 26 + (rnd() & 63) + (rnd() & 31);
-		vdp_setwrt(((u16)sy << 7) + (sx >> 1));
-		VDP_DATA = 0xF0 | (sy < 96 ? 1 : 2);
-	}
-	for (i = 0; i < 6; i++) {	/* dashed ground rows */
-		static const u8 rows[6] = {188, 189, 196, 197, 204, 205};
-		vdp_setwrt((u16)rows[i] << 7);
-		for (x = 0; x < 32; x++) vdp_write(dash, 4);
-	}
-}
+/* ---- video: one implementation per machine ------------------------------ */
+#if TARGET == 1
+#include "vid_msx1.h"
+#elif TARGET == 2
+#include "vid_msx2.h"
+#else
+#include "vid_msx2p.h"
+#endif
 
 /* ---- sprites ------------------------------------------------------------ */
-static void flush_sprites(void)
-{
-	static u8 i, k;
-	vdp_setwrt(SAT);
-	vdp_write(sat, ((u16)sat_n << 2) + 1);
-	for (i = 0; i < sat_n; i++) {	/* line colours of slots whose sprite changed */
-		k = want_kind[i];
-		if (slot_kind[i] != k) {
-			slot_kind[i] = k;
-			slot_colour(i, k);
-		}
-	}
-}
-
 static void build_sat(void)
 {
 	static u8 i, n, pat;
@@ -447,7 +390,7 @@ static void build_sat(void)
 	pat = (frame & 1) ? P_HELI_B : P_HELI_A;
 	for (i = 0, h = heli; i < 2; i++, h++) {
 		if (h->dead) continue;
-		spr_top = 168 - h->alt;
+		spr_top = GROUND_Y - 16 - h->alt;
 		spr_pat = h->facing < 0 ? pat + 4 : pat;
 		spr_kind = i ? C_HELI_A | 0x20 : C_HELI_A;
 		spr(h->x - 8);
@@ -473,7 +416,7 @@ static void build_sat(void)
 	sat[(u8)(sat_n << 2)] = HIDE_END;
 }
 
-/* ---- structures in the bitmap -------------------------------------------- */
+/* ---- structures ---------------------------------------------------------- */
 static void sync_structs(void)
 {
 	u8 i, v;
@@ -488,66 +431,9 @@ static void sync_structs(void)
 		if (sobj[4 + i].var != v) { sobj[4 + i].var = v; sobj[4 + i].dirty = 1; }
 	}
 	structs_changed = 0;
-	blit_left = N_SOBJ;
+	blit_left = N_SOBJ;	/* have the structures looked at again */
 }
 
-/* Issues at most one block copy (page 1 -> page 0) per call, never waits. */
-static void blit_pump(void)
-{
-	static Sobj *s;
-	static const Stash *st;
-	static s16 sx, w;
-	static u8 srcx, h, lo;
-	if (!blit_left || vdp_busy()) return;
-	lo = (u8)((camx - 48) >> 6);
-	while (blit_left) {
-		blit_left--;
-		s = &sobj[blit_next];
-		if (++blit_next == N_SOBJ) blit_next = 0;
-		if ((u8)(s->cell - lo) > 5) { s->drawn = -1; continue; }	/* far away */
-		sx = s->x - camx;
-		w = s->w;
-		if (sx >= 256 || sx + w <= 0) { s->drawn = -1; continue; }
-		if (s->drawn == camx && !s->dirty) continue;
-		s->drawn = camx;
-		s->dirty = 0;
-		st = &stash[s->var];
-		h = blks[st->blk].h;
-		srcx = st->sx;
-		if (sx < 0) { srcx -= (u8)sx; w += sx; sx = 0; }
-		if (sx + w > 256) w = 256 - sx;
-		cmd[0] = srcx; cmd[1] = 0;
-		cmd[2] = st->sy; cmd[3] = 1;	/* page 1 */
-		cmd[4] = (u8)sx; cmd[5] = 0;
-		cmd[6] = GROUND_Y - h; cmd[7] = 0;
-		cmd[8] = (u8)w; cmd[9] = (u8)(w >> 8);
-		cmd[10] = h; cmd[11] = 0;
-		cmd[12] = 0; cmd[13] = 0;
-		cmd[14] = 0xD0;		/* HMMM */
-		vdp_cmd(cmd);
-		return;
-	}
-}
-
-static void redraw_structs(void)
-{
-	u8 i;
-	fill(0, 160, 256, 24, 4);
-	for (i = 0; i < N_SOBJ; i++) sobj[i].dirty = 1;
-	blit_left = N_SOBJ;
-}
-
-/* underlines the part of the radar that is on screen (16 of 128 columns) */
-static void radar_window(u8 col)
-{
-	if (radar_cam != 0xFF) {
-		vdp_setwrt(7 * 128 + radar_cam);
-		vdp_fill(0, 16);
-	}
-	radar_cam = col;
-	vdp_setwrt(7 * 128 + col);
-	vdp_fill(0xCC, 16);
-}
 
 static void camera(void)
 {
@@ -559,30 +445,18 @@ static void camera(void)
 	d = t - camf;
 	if (d > 200 || d < -200) {	/* respawn: cut instead of panning */
 		camf = t;
-		camx = camf & ~1;
-		redraw_structs();
+		camx = CAMQ(camf);
+		cam_snap();
 	} else {
 		if (d > 3) d = 3;
 		if (d < -3) d = -3;
 		camf += d;
-		camx = camf & ~1;
+		camx = CAMQ(camf);
 	}
 	if (camx == old) return;
-	blit_left = N_SOBJ;
+	cam_moved();
 	ph = (u8)(camx >> 4);
 	if (ph != radar_cam) radar_window(ph);
-	ph = (u8)(camx >> 1) & 3;
-	if (ph != pal_phase) {
-		static u8 pal[8];
-		u8 e;
-		pal_phase = ph;
-		for (e = 0; e < 4; e++) {
-			u8 lit = ((e + ph) & 3) == 0;
-			pal[(u8)(e << 1)] = lit ? 0x52 : 0x31;
-			pal[(u8)(e << 1) + 1] = lit ? 0x04 : 0x02;
-		}
-		vdp_pal4(6, pal);
-	}
 }
 
 /* ---- combat ------------------------------------------------------------- */
@@ -596,7 +470,12 @@ static void add_expl(s16 x, s16 alt, u8 big)
 	expl[best].t = 8;
 	if (onscreen(x)) {
 		sfx_noise(big ? 28 : 16);
-		if (big) shake = 5;
+		if (big) {
+			shake = 5;
+#if TARGET == 3
+			if (opll) { sb_t = 0; sb_p = 0x380; sb_d = 28; sb_t = 22; }
+#endif
+		}
 	}
 }
 
@@ -1465,15 +1344,15 @@ static void hud_init(void)
 {
 	u8 i;
 	txt_col = 0xDD;
-	at(0, 8); putc('$');
-	at(4, 8); putc('H');
-	at(8, 8); putc('F');
-	at(13, 8); putc('G');
-	at(17, 8); putc('B');
-	at(21, 8); putc('M');
-	at(24, 8); putc('P');
+	at(0, HUD_Y1); putc('$');
+	at(4, HUD_Y1); putc('H');
+	at(8, HUD_Y1); putc('F');
+	at(13, HUD_Y1); putc('G');
+	at(17, HUD_Y1); putc('B');
+	at(21, HUD_Y1); putc('M');
+	at(24, HUD_Y1); putc('P');
 	txt_col = 0xCC;
-	at(0, 16); print("T4 M3 V2 I5 E2");
+	at(0, HUD_Y2); print("T4 M3 V2 I5 E2");
 	for (i = 0; i < 8; i++) hud_shown[i] = 0xFF;
 	hud_qdirty = 1;
 	rcnt[0] = rcnt[1] = rcnt[2] = 0;
@@ -1487,24 +1366,24 @@ static void hud_step(void)
 	u8 f = frame & 7, v, i;
 	txt_col = 0xFF;
 	switch (f) {
-	case 0: v = funds[LEFT]; if (v != hud_shown[0]) { hud_shown[0] = v; at(1, 8); put2(v); } break;
-	case 1: v = h->hp; if (v != hud_shown[1]) { hud_shown[1] = v; at(5, 8); put2(v); } break;
-	case 2: v = h->fuel; if (v != hud_shown[2]) { hud_shown[2] = v; at(9, 8); put3(v); } break;
-	case 3: v = h->ammo; if (v != hud_shown[3]) { hud_shown[3] = v; at(14, 8); put2(v); } break;
-	case 4: v = h->bombs; if (v != hud_shown[4]) { hud_shown[4] = v; at(18, 8); put2(v); } break;
+	case 0: v = funds[LEFT]; if (v != hud_shown[0]) { hud_shown[0] = v; at(1, HUD_Y1); put2(v); } break;
+	case 1: v = h->hp; if (v != hud_shown[1]) { hud_shown[1] = v; at(5, HUD_Y1); put2(v); } break;
+	case 2: v = h->fuel; if (v != hud_shown[2]) { hud_shown[2] = v; at(9, HUD_Y1); put3(v); } break;
+	case 3: v = h->ammo; if (v != hud_shown[3]) { hud_shown[3] = v; at(14, HUD_Y1); put2(v); } break;
+	case 4: v = h->bombs; if (v != hud_shown[4]) { hud_shown[4] = v; at(18, HUD_Y1); put2(v); } break;
 	case 5:
 		v = (h->missiles << 4) | h->men;
 		if (v != hud_shown[5]) {
 			hud_shown[5] = v;
-			at(22, 8); putc('0' + h->missiles);
-			at(25, 8); putc('0' + h->men);
+			at(22, HUD_Y1); putc('0' + h->missiles);
+			at(25, HUD_Y1); putc('0' + h->men);
 		}
 		break;
 	case 6:
 		if (hud_qdirty) {	/* build queue: one letter per order */
 			hud_qdirty = 0;
 			txt_col = 0xDD;
-			at(16, 16);
+			at(16, HUD_Y2);
 			print("BUILD ");
 			for (i = 0; i < 4; i++)
 				putc(i < qlen[LEFT] ? unit_key[queue[LEFT][i].type] : ' ');
@@ -1515,19 +1394,12 @@ static void hud_step(void)
 		if (v != hud_shown[7]) {
 			hud_shown[7] = v;
 			txt_col = v == 2 ? 0xBB : 0xFF;
-			at(27, 16);
+			at(27, HUD_Y2);
 			print(v == 1 ? "PAUSE" : v == 2 ? "FUEL!" : "     ");
 			if (v == 2) sfx_tone(0x90, 0, 20);
 		}
 		break;
 	}
-}
-
-static void rdot(s16 x, u8 row, u8 col)
-{
-	u16 a = ((u16)row << 7) + (x >> 4);
-	vdp_dot2((col << 4) | col, a);
-	*rp++ = a;
 }
 
 /* The radar is redrawn in three passes on different ticks to spread the
@@ -1537,7 +1409,7 @@ static void radar(u8 pass)
 	static u8 i, n;
 	static Unit *u;
 	rp = rprev[pass];
-	for (n = rcnt[pass]; n; n--) vdp_dot2(0, *rp++);
+	for (n = rcnt[pass]; n; n--) rerase(*rp++);
 	rp = rprev[pass];
 	if (!pass) {
 		for (i = 0; i < N_BUNKER; i++)
@@ -1641,7 +1513,8 @@ static void play(void)
 	world_init();
 	draw_field();
 	hud_init();
-	music_play(mus_battle_a, mus_battle_b, MUS_BATTLE_TEMPO);
+	cam_snap();
+	PLAY(battle, MUS_BATTLE_TEMPO);
 	shake = 0;
 	tick3 = 0;
 	rng_s = ((u16)ticks << 8) | 0x5B;
@@ -1669,7 +1542,7 @@ static void play(void)
 		if (PRESSED(5, K7_ESC)) status = 3;	/* back to the title */
 		if (shake) {		/* big explosion: jolt the display sideways */
 			shake--;
-			vdp_reg(!shake ? 0 : (shake & 1) ? 0x02 : 0x0E, 18);
+			shake_set(!shake ? 0 : (shake & 1) ? 0x02 : 0x0E);
 		}
 		if (!paused) {
 			gtime++;
@@ -1710,27 +1583,31 @@ static void wait_release(void)
 static void title(void)
 {
 	u8 k;
-	hide_sprites();
-	fill(0, 0, 256, 212, 0);
-	vdp_wait();
+	clear_screen();
+#if TARGET == 3
+	logo(40, 14, "IRON CONVOY");
+	txt_col = 0xCC;
+	at(8, 200); print(opll ? "FM SOUND: MSX-MUSIC" : "FM SOUND: NOT FOUND");
+#else
 	txt_col = 0xDD;
 	at(10, 24); print("IRON  CONVOY");
+#endif
 	txt_col = 0xCC;
 	at(5, 40); print("GET A VAN TO THE ENEMY");
-	at(5, 50); print("BASE TO WIN THE BATTLE");
+	at(5, 48); print("BASE TO WIN THE BATTLE");
 	txt_col = 0xFF;
 	at(3, 72); print("CURSOR  FLY THE HELICOPTER");
-	at(3, 82); print("SPACE   GUN       Z  BOMB");
-	at(3, 92); print("X  MISSILE   C  PARATROOPS");
-	at(3, 108); print("BUY  T TANK $4   M AA $3");
-	at(3, 118); print("     V VAN  $2   I INF $5");
-	at(3, 128); print("     E ENGINEER $2");
-	at(3, 142); print("LAND ON YOUR PAD TO REFUEL");
-	at(3, 154); print("P PAUSE  F1 MUSIC  ESC QUIT");
+	at(3, 80); print("SPACE   GUN       Z  BOMB");
+	at(3, 88); print("X  MISSILE   C  PARATROOPS");
+	at(3, 104); print("BUY  T TANK $4   M AA $3");
+	at(3, 112); print("     V VAN  $2   I INF $5");
+	at(3, 120); print("     E ENGINEER $2");
+	at(3, 136); print("LAND ON YOUR PAD TO REFUEL");
+	at(3, 144); print("P PAUSE  F1 MUSIC  ESC QUIT");
 	txt_col = 0xDD;
-	at(4, 172); print("PRESS 1 EASY  2 NORMAL");
-	at(4, 182); print("      3 HARD");
-	music_play(mus_title_a, mus_title_b, MUS_TITLE_TEMPO);
+	at(4, 160); print("PRESS 1 EASY  2 NORMAL");
+	at(4, 168); print("      3 HARD");
+	PLAY(title, MUS_TITLE_TEMPO);
 	for (;;) {
 		wait_vbl();
 		read_keys();
@@ -1748,18 +1625,11 @@ static void result(void)
 	static const u8 lose[] = {34, 12, 31, 12, 29, 12, 22, 30, 0};	/* A4 F#4 E4 A3 */
 	u8 n;
 	music_stop();
-	vdp_reg(0, 18);
+	shake_set(0);
 	if (status == 3) return;
 	sn_t = 0;
 	psg(10, 0);
-	fill(48, 88, 160, 32, 0);
-	vdp_wait();
-	txt_col = status == 1 ? 0xAA : 0xBB;
-	at(9, 96);
-	print(status == 1 ? "MISSION COMPLETE" : " MISSION FAILED ");
-	txt_col = 0xFF;
-	at(11, 108);
-	print("PRESS SPACE");
+	msg_box(status == 1 ? "MISSION COMPLETE" : " MISSION FAILED ", status == 1 ? 0xAA : 0xBB);
 	jingle(status == 1 ? win : lose);
 	for (n = 60; n; n--) wait_vbl();
 	wait_release();
@@ -1770,6 +1640,16 @@ static void result(void)
 void main(void)
 {
 	video_init();
+#if TARGET == 3
+	if (vdp_id() != 2) {		/* not a V9958: page 3 is what shows */
+		pfill(0, 0, 256, 212, 0, 3);
+		vdp_wait();
+		txt_col = 0xFF;
+		txt_addr = 0x8000 + (96 << 7) + 12;
+		print("THIS VERSION NEEDS AN MSX2+");
+		for (;;) wait_vbl();
+	}
+#endif
 	sound_init();
 	for (;;) {
 		title();
