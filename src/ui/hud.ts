@@ -172,6 +172,7 @@ export function drawMenu(
   width: number,
   height: number,
   difficulty: 'easy' | 'normal' | 'hard',
+  graphics: 'classic' | 'enhanced' | null = null, // null: no sprites bundled, hide the option
 ): void {
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
   ctx.fillRect(0, 0, width, height);
@@ -184,7 +185,7 @@ export function drawMenu(
 
   const lines = [
     'Mouse: fly helicopter   Shift/Click: gun   Z: bomb   X: smart missile',
-    'Space: paratrooper      T/M/V/I/E: order units      F: auto-flip   P: pause',
+    'Space: paratrooper      T/M/V/I/E: order units      F: auto-flip   P: pause   G: graphics',
     'Get your VAN to the enemy base to win. Land on the H pad to rearm.',
   ];
   lines.forEach((line, i) => ctx.fillText(line, width / 2, height / 2 - 56 + i * 22));
@@ -200,10 +201,17 @@ export function drawMenu(
     ctx.fillText(key === difficulty ? `[ ${label} ]` : label, width / 2 + (i - 1) * 170, height / 2 + 40);
   });
 
+  if (graphics) {
+    ctx.font = '15px monospace';
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    const mark = (m: string) => (m === graphics ? `[ ${m.toUpperCase()} ]` : m.toUpperCase());
+    ctx.fillText(`G GRAPHICS:  ${mark('classic')}   ${mark('enhanced')}`, width / 2, height / 2 + 66);
+  }
+
   ctx.fillStyle = '#fff';
   ctx.font = 'bold 20px monospace';
   const blink = Math.floor(performance.now() / 500) % 2 === 0;
-  if (blink) ctx.fillText('CLICK TO START', width / 2, height / 2 + 96);
+  if (blink) ctx.fillText('CLICK TO START', width / 2, height / 2 + 104);
   ctx.textAlign = 'left';
 }
 

@@ -6,6 +6,12 @@ import { Input } from './core/input';
 import { clamp } from './core/math';
 import { Helicopter } from './entities/helicopter';
 import { drawWorld } from './render/draw';
+import {
+  loadGraphicsMode,
+  saveGraphicsMode,
+  SPRITES_AVAILABLE,
+  type GraphicsMode,
+} from './render/sprites';
 import { drawHud, drawMenu, type HudMessage } from './ui/hud';
 import { MAX_ALTITUDE, PRICES, type Difficulty, type UnitType } from './world/constants';
 import { World, type GameEvent } from './world/world';
@@ -38,6 +44,15 @@ let paused = false;
 let message: HudMessage | null = null;
 let shake = 0;
 let jinglePlayed = false;
+let graphics: GraphicsMode = loadGraphicsMode();
+
+/** G switches between classic vector shapes and painted sprites (render-only). */
+function pollGraphicsToggle(): void {
+  if (!SPRITES_AVAILABLE || !input.wasPressed('KeyG')) return;
+  graphics = graphics === 'enhanced' ? 'classic' : 'enhanced';
+  saveGraphicsMode(graphics);
+  if (phase === 'playing') showMessage(`GRAPHICS: ${graphics.toUpperCase()}`);
+}
 
 function newWorld(seed: number): void {
   world = new World(seed, difficulty);
@@ -76,6 +91,7 @@ const TYPE_NAME: Record<UnitType, string> = {
 };
 
 function updateMenu(): void {
+  pollGraphicsToggle();
   if (input.wasPressed('Digit1')) difficulty = 'easy';
   if (input.wasPressed('Digit2')) difficulty = 'normal';
   if (input.wasPressed('Digit3')) difficulty = 'hard';
@@ -88,6 +104,7 @@ function updateMenu(): void {
 }
 
 function updateGame(dt: number): void {
+  pollGraphicsToggle();
   if (input.wasPressed('KeyP', 'Escape')) paused = !paused;
   if (world.status !== 'playing' && input.wasPressed('KeyR')) {
     phase = 'menu';
@@ -166,11 +183,11 @@ function render(): void {
   const oy = (Math.random() - 0.5) * shake;
   ctx.save();
   ctx.translate(ox, oy);
-  drawWorld(ctx, camera, world, canvas.width, canvas.height);
+  drawWorld(ctx, camera, world, canvas.width, canvas.height, graphics);
   ctx.restore();
 
   if (phase === 'menu') {
-    drawMenu(ctx, canvas.width, canvas.height, difficulty);
+    drawMenu(ctx, canvas.width, canvas.height, difficulty, SPRITES_AVAILABLE ? graphics : null);
   } else {
     drawHud(ctx, camera, world, player, canvas.width, message, paused);
   }

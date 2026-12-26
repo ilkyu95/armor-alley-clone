@@ -1,0 +1,407 @@
+// Generates the "enhanced" graphics sprites with the OpenAI image API and
+// post-processes them into src/assets/sprites/*.webp.
+//
+//   OPENAI_API_KEY=sk-... node scripts/gen-sprites.mjs            # generate missing + process all
+//   node scripts/gen-sprites.mjs --only tank,heli --force         # regenerate specific sprites
+//   node scripts/gen-sprites.mjs --process-only                   # redo post-processing from art/raw
+//
+// Env: OPENAI_IMAGE_MODEL (default gpt-image-2), OPENAI_IMAGE_QUALITY (default medium),
+//      OPENAI_BASE_URL (default https://api.openai.com/v1).
+//
+// Raw API output is cached in art/raw/ (gitignored) so post-processing can be
+// tuned without paying for new generations. Only blue-team art is generated;
+// red/neutral variants are derived by recolouring so both sides match exactly.
+import { mkdir, readFile, writeFile, access } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const RAW_DIR = resolve(ROOT, 'art/raw');
+const OUT_DIR = resolve(ROOT, 'src/assets/sprites');
+
+const MODEL = process.env.OPENAI_IMAGE_MODEL ?? 'gpt-image-2';
+const QUALITY = process.env.OPENAI_IMAGE_QUALITY ?? 'medium';
+const BASE_URL = process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1';
+
+const KEY = '#FF00FF';
+const STYLE =
+  'Style: hand-painted 2D video game sprite for a side-scrolling military strategy game, ' +
+  'semi-realistic with slightly chunky readable proportions, rich shading and highlights, ' +
+  'thin dark outline, crisp clean silhouette. Strict flat orthographic side view (profile), ' +
+  'no perspective. A single object, centered, filling most of the frame, fully inside the frame. ' +
+  'No ground, no cast shadow, no scenery, no text, no logos, no insignia, no border.';
+const TEAM = 'The paintwork is a strong saturated royal blue (#3b82d9) with dark grey metal details.';
+const sprite = (subject) =>
+  `${subject} ${STYLE} Background: perfectly flat uniform solid magenta ${KEY}, nothing else.`;
+
+/**
+ * out: [fileName, width px, variant] — variant: blue (as generated) | red |
+ * neutral (team colour desaturated) | dead (dark burnt grey).
+ */
+const SPRITES = [
+  {
+    name: 'heli',
+    size: '1536x1024',
+    prompt: sprite(
+      `An attack helicopter gunship seen exactly from the side, nose pointing right, tail rotor on the left, ` +
+        `landing skids, chin gun, glass cockpit canopy, main rotor drawn as a thin motion-blurred disc seen edge-on. ${TEAM}`,
+    ),
+    out: [['heli_left', 264, 'blue'], ['heli_right', 264, 'red']],
+  },
+  {
+    name: 'tank',
+    size: '1536x1024',
+    prompt: sprite(
+      `A main battle tank seen exactly from the side, facing right, long cannon pointing right, caterpillar tracks with road wheels. ${TEAM}`,
+    ),
+    out: [['tank_left', 200, 'blue'], ['tank_right', 200, 'red']],
+  },
+  {
+    name: 'missileLauncher',
+    size: '1536x1024',
+    prompt: sprite(
+      `A tracked mobile anti-aircraft missile launcher vehicle seen exactly from the side, facing right, ` +
+        `with a rack of white-tipped missiles raised at 45 degrees pointing up and to the right. ${TEAM}`,
+    ),
+    out: [['missileLauncher_left', 176, 'blue'], ['missileLauncher_right', 176, 'red']],
+  },
+  {
+    name: 'van',
+    size: '1536x1024',
+    prompt: sprite(
+      `A boxy armoured military supply van / truck with four chunky wheels and a small radar dish on the roof, ` +
+        `seen exactly from the side, driver cab at the right, facing right. ${TEAM}`,
+    ),
+    out: [['van_left', 168, 'blue'], ['van_right', 168, 'red']],
+  },
+  {
+    name: 'infantry',
+    size: '1024x1536',
+    prompt: sprite(
+      `A single infantry soldier walking to the right, full body from helmet to boots, seen from the side, holding a rifle. ` +
+        `His uniform and helmet are strong saturated royal blue (#3b82d9), black boots, dark grey rifle.`,
+    ),
+    out: [['infantry_left', 64, 'blue'], ['infantry_right', 64, 'red']],
+  },
+  {
+    name: 'engineer',
+    size: '1024x1536',
+    prompt: sprite(
+      `A single combat engineer walking to the right, full body from helmet to boots, seen from the side, ` +
+        `wearing a bright yellow hard hat and carrying a large wrench and a toolbox. ` +
+        `His overalls are strong saturated royal blue (#3b82d9), black boots.`,
+    ),
+    out: [['engineer_left', 64, 'blue'], ['engineer_right', 64, 'red']],
+  },
+  {
+    name: 'paratrooper',
+    size: '1024x1536',
+    prompt: sprite(
+      `A paratrooper soldier hanging under an open round white parachute canopy with thin suspension lines, full figure, seen from the side. ` +
+        `His uniform and helmet are strong saturated royal blue (#3b82d9).`,
+    ),
+    out: [['paratrooper_left', 96, 'blue'], ['paratrooper_right', 96, 'red']],
+  },
+  {
+    name: 'turret',
+    size: '1024x1024',
+    prompt: sprite(
+      `A fixed anti-aircraft gun turret emplacement: a low ring of sandbags and a concrete pedestal with a twin-barrel ` +
+        `flak gun aimed up and to the right at 40 degrees, seen exactly from the side. ` +
+        `The gun housing is strong saturated royal blue (#3b82d9), barrels dark grey, sandbags tan.`,
+    ),
+    out: [
+      ['turret_left', 144, 'blue'],
+      ['turret_right', 144, 'red'],
+      ['turret_neutral', 144, 'neutral'],
+      ['turret_dead', 144, 'dead'],
+    ],
+  },
+  {
+    name: 'balloon',
+    size: '1536x1024',
+    prompt: sprite(
+      `A barrage balloon (fat blimp-shaped defensive balloon with three tail fins on the left), seen exactly from the side, ` +
+        `fabric panels with seams. The fabric is strong saturated royal blue (#3b82d9). No cable, no ropes.`,
+    ),
+    out: [['balloon_left', 160, 'blue'], ['balloon_right', 160, 'red'], ['balloon_neutral', 160, 'neutral']],
+  },
+  {
+    name: 'base',
+    size: '1536x1024',
+    prompt: sprite(
+      `A fortified military headquarters building seen exactly from the side: reinforced grey concrete command bunker ` +
+        `with a large hangar door, a radar dish and antenna mast on the flat roof, sandbags along the bottom, ` +
+        `and a large strong saturated royal blue (#3b82d9) flag on a pole on the roof, blue painted trim stripes. Flat bottom edge.`,
+    ),
+    out: [['base_left', 520, 'blue'], ['base_right', 520, 'red']],
+  },
+  {
+    name: 'bunker',
+    size: '1536x1024',
+    prompt: sprite(
+      `A small low concrete pillbox bunker seen exactly from the side: weathered grey rounded concrete dome with a dark ` +
+        `horizontal firing slit and a steel door in the middle, a few tan sandbags at each side. Flat bottom edge. No flag.`,
+    ),
+    out: [['bunker', 216, 'blue']],
+  },
+  {
+    name: 'bunker_rubble',
+    size: '1536x1024',
+    prompt: sprite(
+      `The destroyed ruins of a small concrete pillbox bunker seen from the side: a low heap of broken grey concrete ` +
+        `chunks, bent rebar and scorched sandbags. Flat bottom edge. No fire, no smoke.`,
+    ),
+    out: [['bunker_rubble', 200, 'blue']],
+  },
+  {
+    name: 'pad',
+    size: '1536x1024',
+    prompt: sprite(
+      `A helicopter landing pad seen exactly from the side at ground level: a very wide, very thin low grey concrete ` +
+        `slab platform with yellow-and-black hazard stripes along its front edge and a small lit beacon lamp at each end. ` +
+        `Extremely wide and flat, about twelve times wider than tall.`,
+    ),
+    out: [['pad', 440, 'blue']],
+  },
+  {
+    name: 'missile',
+    size: '1536x1024',
+    prompt: sprite(
+      `A single small guided missile flying to the right, seen exactly from the side: slim white body, red nose cone, ` +
+        `small grey fins, with a short bright orange-yellow rocket exhaust flame at the left end.`,
+    ),
+    out: [['missile', 104, 'blue']],
+  },
+  {
+    name: 'explosion',
+    size: '1024x1024',
+    prompt: sprite(
+      `A single round fiery explosion burst: bright white-yellow core, orange fireball, dark red edges and a few ` +
+        `dark smoke puffs and flying sparks, roughly circular.`,
+    ),
+    out: [['explosion', 256, 'blue']],
+  },
+  {
+    name: 'bg_sky',
+    size: '1536x1024',
+    opaque: true,
+    prompt:
+      'Hand-painted 2D video game parallax background for a side-scrolling military strategy game: a wide daytime sky, ' +
+      'soft blue at the top fading to pale warm haze near the horizon, a few soft painterly clouds, and at the very ' +
+      'bottom a low band of distant hazy blue-green rolling hills and far mountains. Calm, low contrast, slightly ' +
+      'desaturated so foreground sprites stand out. The hills reach the bottom edge of the image. No foreground, ' +
+      'no objects, no buildings, no sun, no text, no border.',
+    // full frame, just resized
+    out: [['bg_sky', 1536, 'opaque']],
+  },
+  {
+    name: 'ground',
+    size: '1536x1024',
+    opaque: true,
+    prompt:
+      'Hand-painted 2D video game ground texture for a side-scrolling game, flat front view filling the entire image ' +
+      'edge to edge: the top third is lush green grass seen from the front with small blades and a few tiny flowers, ' +
+      'below it brown earth with pebbles and roots getting darker toward the bottom. Perfectly horizontal layers, ' +
+      'uniform along the horizontal direction, no sky, no horizon, no objects, no text, no border.',
+    // crop: fraction of the image height [top, bottom] kept as the ground strip
+    crop: [0.02, 0.4],
+    out: [['ground', 1024, 'opaque']],
+  },
+];
+
+// ---------------------------------------------------------------- generation
+
+const exists = (p) => access(p).then(() => true, () => false);
+
+async function generate(spec) {
+  const body = { model: MODEL, prompt: spec.prompt, size: spec.size, quality: QUALITY, n: 1 };
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(`${BASE_URL}/images/generations`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${process.env.OPENAI_API_KEY ?? ''}`,
+      },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      const item = json.data?.[0];
+      if (item?.b64_json) return Buffer.from(item.b64_json, 'base64');
+      if (item?.url) return Buffer.from(await (await fetch(item.url)).arrayBuffer());
+      throw new Error(`${spec.name}: response had no image`);
+    }
+    const text = await res.text();
+    const retryable = res.status === 429 || res.status >= 500;
+    if (!retryable || attempt >= 4) {
+      throw new Error(`${spec.name}: HTTP ${res.status} ${text.slice(0, 400)}`);
+    }
+    console.log(`  ${spec.name}: HTTP ${res.status}, retrying (${attempt})`);
+    await new Promise((r) => setTimeout(r, 5000 * attempt));
+  }
+}
+
+// ----------------------------------------------------------- post-processing
+
+function rgbToHsl(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h;
+  if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return [h * 60, s, l];
+}
+
+function hslToRgb(h, s, l) {
+  h = ((h % 360) + 360) % 360 / 360;
+  if (s === 0) return [l * 255, l * 255, l * 255];
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const f = (t) => {
+    if (t < 0) t += 1;
+    if (t > 1) t -= 1;
+    if (t < 1 / 6) return p + (q - p) * 6 * t;
+    if (t < 1 / 2) return q;
+    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+    return p;
+  };
+  return [f(h + 1 / 3) * 255, f(h) * 255, f(h - 1 / 3) * 255];
+}
+
+/** Removes the flat magenta backdrop (alpha from colour distance + despill). */
+function chromaKey(px, width, height) {
+  // actual key colour = average of the four corners (the model never hits #FF00FF exactly)
+  let kr = 0, kg = 0, kb = 0;
+  for (const [x, y] of [[2, 2], [width - 3, 2], [2, height - 3], [width - 3, height - 3]]) {
+    const i = (y * width + x) * 4;
+    kr += px[i] / 4; kg += px[i + 1] / 4; kb += px[i + 2] / 4;
+  }
+  const T0 = 60, T1 = 130;
+  for (let i = 0; i < px.length; i += 4) {
+    const r = px[i], g = px[i + 1], b = px[i + 2];
+    const d = Math.hypot(r - kr, g - kg, b - kb);
+    let a = d <= T0 ? 0 : d >= T1 ? 1 : (d - T0) / (T1 - T0);
+    // magenta-ness: how far red & blue both exceed green
+    const spill = Math.min(r, b) - g;
+    if (a > 0 && spill > 25) {
+      // edge pixel tinted by the backdrop: pull red/blue down toward green
+      const k = Math.min(1, (spill - 25) / 80);
+      px[i] = r - (r - g) * k * 0.8;
+      px[i + 2] = b - (b - g) * k * 0.8;
+      a *= 1 - 0.5 * k;
+    }
+    px[i + 3] = Math.round(px[i + 3] * a);
+  }
+}
+
+/** Recolours only the blue team paint, leaving everything else untouched. */
+function recolor(px, variant) {
+  if (variant === 'blue' || variant === 'opaque') return;
+  for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] === 0) continue;
+    let [h, s, l] = rgbToHsl(px[i], px[i + 1], px[i + 2]);
+    if (variant === 'dead') {
+      s *= 0.12;
+      l *= 0.5;
+    } else if (h >= 185 && h <= 265 && s > 0.18) {
+      if (variant === 'red') {
+        h = h - 213 + 6; // blue #3b82d9 → red #c94434
+        s = Math.min(1, s * 0.95);
+      } else if (variant === 'neutral') {
+        h = 50;
+        s *= 0.14;
+        l = l * 0.9 + 0.05;
+      }
+    } else continue;
+    const [r, g, b] = hslToRgb(h, s, l);
+    px[i] = r; px[i + 1] = g; px[i + 2] = b;
+  }
+}
+
+async function processSpec(spec) {
+  const rawPath = resolve(RAW_DIR, `${spec.name}.png`);
+  if (!(await exists(rawPath))) {
+    console.log(`  ${spec.name}: no raw image, skipped`);
+    return;
+  }
+  let base;
+  if (spec.opaque) {
+    let img = sharp(rawPath).removeAlpha();
+    if (spec.crop) {
+      const meta = await sharp(rawPath).metadata();
+      const top = Math.round(meta.height * spec.crop[0]);
+      const bottom = Math.round(meta.height * spec.crop[1]);
+      img = img.extract({ left: 0, top, width: meta.width, height: bottom - top });
+    }
+    base = await img.png().toBuffer();
+  } else {
+    const { data, info } = await sharp(rawPath).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    chromaKey(data, info.width, info.height);
+    base = await sharp(data, { raw: info }).trim({ threshold: 12 }).png().toBuffer();
+  }
+  for (const [file, width, variant] of spec.out) {
+    const { data, info } = await sharp(base)
+      .resize({ width, kernel: 'lanczos3' })
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    recolor(data, variant);
+    let out = sharp(data, { raw: info });
+    if (variant === 'opaque') out = out.removeAlpha();
+    const buf = await out.webp({ quality: variant === 'opaque' ? 82 : 90, alphaQuality: 95, effort: 6 }).toBuffer();
+    await writeFile(resolve(OUT_DIR, `${file}.webp`), buf);
+    console.log(`  ${file}.webp  ${info.width}x${info.height}  ${(buf.length / 1024).toFixed(1)} KB`);
+  }
+}
+
+// ---------------------------------------------------------------------- main
+
+const args = process.argv.slice(2);
+const flag = (name) => args.includes(name);
+const onlyArg = args.indexOf('--only');
+const only = onlyArg >= 0 ? new Set(args[onlyArg + 1].split(',')) : null;
+const selected = SPRITES.filter((s) => !only || only.has(s.name));
+
+await mkdir(RAW_DIR, { recursive: true });
+await mkdir(OUT_DIR, { recursive: true });
+
+if (!flag('--process-only')) {
+  const todo = [];
+  for (const spec of selected) {
+    if (flag('--force') || !(await exists(resolve(RAW_DIR, `${spec.name}.png`)))) todo.push(spec);
+  }
+  if (todo.length > 0 && !process.env.OPENAI_API_KEY) {
+    console.error('OPENAI_API_KEY is not set.');
+    process.exit(1);
+  }
+  console.log(`Generating ${todo.length} image(s) with ${MODEL} (quality ${QUALITY})`);
+  const failures = [];
+  const CONCURRENCY = 3;
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: CONCURRENCY }, async () => {
+      while (next < todo.length) {
+        const spec = todo[next++];
+        try {
+          const buf = await generate(spec);
+          await writeFile(resolve(RAW_DIR, `${spec.name}.png`), buf);
+          console.log(`  generated ${spec.name}`);
+        } catch (e) {
+          failures.push(e.message);
+          console.error(`  FAILED ${e.message}`);
+        }
+      }
+    }),
+  );
+  if (failures.length > 0) process.exitCode = 1;
+}
+
+console.log('Post-processing');
+for (const spec of selected) await processSpec(spec);

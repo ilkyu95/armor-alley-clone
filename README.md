@@ -30,6 +30,7 @@ npm run build    # → dist/index.html (self-contained)
 | T / M / V / I / E | 탱크 / 미사일 런처 / 밴 / 보병 / 엔지니어 주문 |
 | F | 자동 방향전환 토글 |
 | P | 일시정지, R | 게임 종료 후 재시작 |
+| G | 그래픽 전환: CLASSIC(도형) ↔ ENHANCED(스프라이트) |
 
 - 착륙장(`H` 패드)에 착지하면 연료/탄약/병력이 재보급되고 수리됩니다.
 - 보병은 벙커를 점령하고, 엔지니어는 무력화된 포탑을 수리해 아군 포탑으로 만듭니다.
@@ -44,5 +45,22 @@ npm run typecheck        # tsc --noEmit
 node scripts/smoke.mjs   # 헤드리스 브라우저 스모크 테스트 (dev 서버 + Edge 필요)
 node scripts/check-dist.mjs  # 빌드 산출물 file:// 동작 확인
 ```
+
+## 그래픽 모드
+
+두 가지 그래픽을 모두 쓸 수 있습니다. 시작 화면이나 게임 중에 `G`로 전환하며, 선택은 브라우저에 저장됩니다.
+
+- **CLASSIC** — 캔버스 도형으로 그린 원래 그래픽
+- **ENHANCED** — OpenAI 이미지 모델로 생성한 스프라이트 (`src/assets/sprites/*.webp`, 빌드 시 `dist/index.html`에 인라인)
+
+스프라이트를 다시 만들려면:
+
+```bash
+OPENAI_API_KEY=sk-... npm run sprites                       # 없는 것만 생성 + 후처리
+OPENAI_API_KEY=sk-... npm run sprites -- --only tank --force  # 특정 스프라이트 재생성
+npm run sprites -- --process-only                           # art/raw 원본으로 후처리만 다시
+```
+
+블루 팀 그림만 생성하고, 레드/중립 색상은 후처리에서 팀 색만 바꿔 만듭니다. 프롬프트·크기는 `scripts/gen-sprites.mjs`의 `SPRITES` 목록에 있습니다. 스프라이트 파일이 없으면 해당 대상은 자동으로 CLASSIC 도형으로 그려집니다(폭탄·총알은 항상 도형).
 
 구조와 마일스톤은 [PLAN.md](PLAN.md) 참조.

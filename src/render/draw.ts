@@ -12,6 +12,7 @@ import {
   type StructureSide,
 } from '../world/constants';
 import type { World } from '../world/world';
+import { blit, getSprite, type GraphicsMode } from './sprites';
 
 export const SIDE_COLOR: Record<Side, string> = { left: '#3b82d9', right: '#c94434' };
 const STRUCT_COLOR: Record<StructureSide, string> = {
@@ -20,13 +21,23 @@ const STRUCT_COLOR: Record<StructureSide, string> = {
   neutral: '#8a8a7a',
 };
 
+/** Current frame's graphics mode; set by drawWorld, read by sprite(). */
+let enhanced = false;
+
+/** Sprite for `name` when enhanced graphics are on and the image is ready. */
+function sprite(name: string): HTMLImageElement | undefined {
+  return enhanced ? getSprite(name) : undefined;
+}
+
 export function drawWorld(
   ctx: CanvasRenderingContext2D,
   cam: Camera,
   world: World,
   width: number,
   height: number,
+  mode: GraphicsMode = 'classic',
 ): void {
+  enhanced = mode === 'enhanced';
   drawBackground(ctx, cam, width, height);
   drawBases(ctx, cam);
   for (const b of world.bunkers) drawBunker(ctx, cam, b);
@@ -37,6 +48,14 @@ export function drawWorld(
   for (const p of world.projectiles) drawProjectile(ctx, cam, p);
   for (const e of world.explosions) {
     const t = e.age / e.duration;
+    const boom = sprite('explosion');
+    if (boom) {
+      ctx.globalAlpha = Math.min(1, (1 - t) * 1.6);
+      const size = e.radius * (1.2 + 2.2 * t) * cam.scale;
+      blit(ctx, boom, cam.sx(e.x), cam.sy(e.y), size, 0.5, 0.5);
+      ctx.globalAlpha = 1;
+      continue;
+    }
     ctx.globalAlpha = 1 - t;
     ctx.fillStyle = t < 0.4 ? '#ffd23e' : '#e25822';
     ctx.beginPath();
@@ -47,6 +66,7 @@ export function drawWorld(
 }
 
 function drawBackground(ctx: CanvasRenderingContext2D, cam: Camera, width: number, height: number): void {
+  if (drawPaintedBackground(ctx, cam, width, height)) return;
   const sky = ctx.createLinearGradient(0, 0, 0, cam.groundScreenY);
   sky.addColorStop(0, '#6fb7dd');
   sky.addColorStop(1, '#cfeaf5');
@@ -67,28 +87,109 @@ function drawBackground(ctx: CanvasRenderingContext2D, cam: Camera, width: numbe
   }
 }
 
+/** Painted sky/ground. Returns false when the sprites aren't available. */
+function drawPaintedBackground(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera,
+  width: number,
+  height: number,
+): boolean {
+  const sky = sprite('bg_sky');
+  const ground = sprite('ground');
+  if (!sky || !ground) return false;
+  const gy = cam.groundScreenY;
+  // distant scenery scrolls slower than the battlefield (parallax)
+  tileMirrored(ctx, sky, -cam.x * cam.scale * 0.25, 0, gy, width);
+  // ground art overlaps the ground line slightly so grass tufts cover unit feet
+  const lip = 4 * cam.scale;
+  tileMirrored(ctx, ground, -cam.x * cam.scale, gy - lip, height - gy + lip, width);
+  return true;
+}
+
+/**
+ * Tiles `img` horizontally at the given height, mirroring every other tile so
+ * the seams always match even though the art itself isn't seamless.
+ */
+function tileMirrored(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  offsetX: number,
+  y: number,
+  h: number,
+  width: number,
+): void {
+  const w = Math.ceil((h * img.naturalWidth) / img.naturalHeight);
+  if (w <= 0) return;
+  const first = Math.floor(-offsetX / w);
+  for (let i = first; offsetX + i * w < width; i++) {
+    const x = Math.round(offsetX + i * w);
+    if (i % 2 === 0) {
+      ctx.drawImage(img, x, y, w + 1, h);
+    } else {
+      ctx.save();
+      ctx.translate(x + w, y);
+      ctx.scale(-1, 1);
+      ctx.drawImage(img, -1, 0, w + 1, h);
+      ctx.restore();
+    }
+  }
+}
+
+function drawFlag(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  footY: number,
+  topY: number,
+  s: number,
+  color: string,
+): void {
+  ctx.strokeStyle = '#2b2b2b';
+  ctx.lineWidth = Math.max(1, 1.5 * s);
+  ctx.beginPath();
+  ctx.moveTo(x, footY);
+  ctx.lineTo(x, topY);
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x, topY);
+  ctx.lineTo(x + 15 * s, topY + 4.5 * s);
+  ctx.lineTo(x, topY + 9 * s);
+  ctx.fill();
+}
+
 function drawBases(ctx: CanvasRenderingContext2D, cam: Camera): void {
   for (const side of ['left', 'right'] as Side[]) {
     const s = cam.scale;
     const bx = cam.sx(BASE_X[side]);
     const gy = cam.groundScreenY;
-    // building
-    ctx.fillStyle = '#7d7464';
-    ctx.fillRect(bx - 45 * s, gy - 40 * s, 90 * s, 40 * s);
-    ctx.fillStyle = '#665e50';
-    ctx.fillRect(bx - 45 * s, gy - 48 * s, 90 * s, 8 * s);
-    // flag
-    ctx.strokeStyle = '#333';
-    ctx.lineWidth = Math.max(1, 2 * s);
-    ctx.beginPath();
-    ctx.moveTo(bx, gy - 48 * s);
-    ctx.lineTo(bx, gy - 86 * s);
-    ctx.stroke();
-    ctx.fillStyle = SIDE_COLOR[side];
-    ctx.fillRect(bx, gy - 86 * s, 26 * s, 14 * s);
+    const baseImg = sprite(`base_${side}`);
+    if (baseImg) {
+      // art faces right (toward the enemy for the left side)
+      blit(ctx, baseImg, bx, gy + 2 * s, 130 * s, 0.5, 1, side === 'right');
+    } else {
+      // building
+      ctx.fillStyle = '#7d7464';
+      ctx.fillRect(bx - 45 * s, gy - 40 * s, 90 * s, 40 * s);
+      ctx.fillStyle = '#665e50';
+      ctx.fillRect(bx - 45 * s, gy - 48 * s, 90 * s, 8 * s);
+      // flag
+      ctx.strokeStyle = '#333';
+      ctx.lineWidth = Math.max(1, 2 * s);
+      ctx.beginPath();
+      ctx.moveTo(bx, gy - 48 * s);
+      ctx.lineTo(bx, gy - 86 * s);
+      ctx.stroke();
+      ctx.fillStyle = SIDE_COLOR[side];
+      ctx.fillRect(bx, gy - 86 * s, 26 * s, 14 * s);
+    }
 
     // landing pad
     const px = cam.sx(PAD_X[side]);
+    const padImg = sprite('pad');
+    if (padImg) {
+      blit(ctx, padImg, px, gy + 3 * s, PAD_HALF_WIDTH * 2.2 * s);
+      continue;
+    }
     ctx.fillStyle = '#555';
     ctx.fillRect(px - PAD_HALF_WIDTH * s, gy - 4 * s, PAD_HALF_WIDTH * 2 * s, 4 * s);
     ctx.fillStyle = '#ffd23e';
@@ -103,6 +204,12 @@ function drawBunker(ctx: CanvasRenderingContext2D, cam: Camera, b: Bunker): void
   const s = cam.scale;
   const x = cam.sx(b.x);
   const gy = cam.groundScreenY;
+  const bunkerImg = sprite(b.dead ? 'bunker_rubble' : 'bunker');
+  if (bunkerImg) {
+    blit(ctx, bunkerImg, x, gy + 2 * s, (b.dead ? 50 : 54) * s);
+    if (!b.dead) drawFlag(ctx, x + 12 * s, gy - 18 * s, gy - 40 * s, s, STRUCT_COLOR[b.side]);
+    return;
+  }
   if (b.dead) {
     // rubble mound
     ctx.fillStyle = '#6b6557';
@@ -135,25 +242,32 @@ function drawTurret(ctx: CanvasRenderingContext2D, cam: Camera, t: Turret): void
   const s = cam.scale;
   const x = cam.sx(t.x);
   const gy = cam.groundScreenY;
-  const color = t.dead ? '#5a5a5a' : STRUCT_COLOR[t.side];
-  // base pedestal
-  ctx.fillStyle = '#4a443a';
-  ctx.fillRect(x - 9 * s, gy - 12 * s, 18 * s, 12 * s);
-  // rotating head + barrel
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(x, gy - 14 * s, 7 * s, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.save();
-  ctx.translate(x, gy - 14 * s);
-  ctx.rotate(t.dead ? 0.9 : -0.5); // disabled turret droops
-  ctx.fillRect(0, -1.5 * s, 16 * s, 3 * s);
-  ctx.restore();
+  const turretImg = sprite(t.dead ? 'turret_dead' : `turret_${t.side}`);
+  if (turretImg) {
+    // art aims up-right; the right side's turrets face the other way
+    blit(ctx, turretImg, x, gy + 2 * s, 34 * s, 0.5, 1, t.side === 'right');
+  } else {
+    const color = t.dead ? '#5a5a5a' : STRUCT_COLOR[t.side];
+    // base pedestal
+    ctx.fillStyle = '#4a443a';
+    ctx.fillRect(x - 9 * s, gy - 12 * s, 18 * s, 12 * s);
+    // rotating head + barrel
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, gy - 14 * s, 7 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.save();
+    ctx.translate(x, gy - 14 * s);
+    ctx.rotate(t.dead ? 0.9 : -0.5); // disabled turret droops
+    ctx.fillRect(0, -1.5 * s, 16 * s, 3 * s);
+    ctx.restore();
+  }
   if (!t.dead && t.hp < t.maxHp) {
     ctx.fillStyle = '#000';
-    ctx.fillRect(x - 10 * s, gy - 30 * s, 20 * s, 3 * s);
+    const barY = gy - (turretImg ? 40 : 30) * s;
+    ctx.fillRect(x - 10 * s, barY, 20 * s, 3 * s);
     ctx.fillStyle = '#3fbf3f';
-    ctx.fillRect(x - 10 * s, gy - 30 * s, 20 * s * (t.hp / t.maxHp), 3 * s);
+    ctx.fillRect(x - 10 * s, barY, 20 * s * (t.hp / t.maxHp), 3 * s);
   }
 }
 
@@ -175,6 +289,11 @@ function drawBalloon(
   ctx.moveTo(x, y + 12 * s);
   ctx.lineTo(x, cam.groundScreenY);
   ctx.stroke();
+  const balloonImg = sprite(`balloon_${b.side}`);
+  if (balloonImg) {
+    blit(ctx, balloonImg, x, y, 38 * s, 0.5, 0.5);
+    return;
+  }
   // gas bag + fins
   ctx.fillStyle = STRUCT_COLOR[b.side];
   ctx.beginPath();
@@ -186,6 +305,15 @@ function drawBalloon(
   ctx.fill();
 }
 
+/** On-screen sprite widths in world units (a bit larger than the hitboxes). */
+const UNIT_SPRITE_WIDTH: Record<GroundUnit['type'], number> = {
+  tank: 50,
+  missileLauncher: 44,
+  van: 42,
+  infantry: 11,
+  engineer: 11,
+};
+
 function drawUnit(ctx: CanvasRenderingContext2D, cam: Camera, u: GroundUnit): void {
   const s = cam.scale;
   const x = cam.sx(u.x);
@@ -193,7 +321,11 @@ function drawUnit(ctx: CanvasRenderingContext2D, cam: Camera, u: GroundUnit): vo
   const color = SIDE_COLOR[u.side];
   ctx.fillStyle = color;
 
-  switch (u.type) {
+  const unitImg = sprite(`${u.type}_${u.side}`);
+  if (unitImg) {
+    // art faces right; the right side advances leftward
+    blit(ctx, unitImg, x, gy + 1.5 * s, UNIT_SPRITE_WIDTH[u.type] * s, 0.5, 1, u.side === 'right');
+  } else switch (u.type) {
     case 'tank': {
       ctx.fillRect(x - 18 * s, gy - 12 * s, 36 * s, 8 * s); // hull
       ctx.fillRect(x - 8 * s, gy - 17 * s, 16 * s, 6 * s); // turret
@@ -241,10 +373,11 @@ function drawUnit(ctx: CanvasRenderingContext2D, cam: Camera, u: GroundUnit): vo
 
   // health bar when damaged
   if (u.hp < u.maxHp) {
+    const barY = gy - (unitImg ? 30 : 24) * s;
     ctx.fillStyle = '#000';
-    ctx.fillRect(x - 14 * s, gy - 24 * s, 28 * s, 3 * s);
+    ctx.fillRect(x - 14 * s, barY, 28 * s, 3 * s);
     ctx.fillStyle = '#3fbf3f';
-    ctx.fillRect(x - 14 * s, gy - 24 * s, 28 * s * Math.max(0, u.hp / u.maxHp), 3 * s);
+    ctx.fillRect(x - 14 * s, barY, 28 * s * Math.max(0, u.hp / u.maxHp), 3 * s);
   }
 }
 
@@ -252,6 +385,13 @@ function drawHelicopter(ctx: CanvasRenderingContext2D, cam: Camera, h: Helicopte
   const s = cam.scale;
   const x = cam.sx(h.x);
   const y = cam.sy(h.y + h.h / 2); // body center
+  const heliImg = sprite(`heli_${h.side}`);
+  if (heliImg) {
+    // art faces right; nose dips slightly with forward speed
+    const tilt = Math.max(-0.22, Math.min(0.22, (h.vx / 260) * 0.22));
+    blit(ctx, heliImg, x, y + 1 * s, 66 * s, 0.5, 0.5, h.facing < 0, tilt);
+    return;
+  }
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(h.facing, 1);
@@ -307,6 +447,11 @@ function drawProjectile(ctx: CanvasRenderingContext2D, cam: Camera, p: Projectil
       break;
     case 'missile': {
       const angle = Math.atan2(-p.vy, p.vx); // screen y is inverted
+      const missileImg = sprite('missile');
+      if (missileImg) {
+        blit(ctx, missileImg, x, y, 26 * s, 0.6, 0.5, false, angle);
+        break;
+      }
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(angle);
@@ -317,7 +462,12 @@ function drawProjectile(ctx: CanvasRenderingContext2D, cam: Camera, p: Projectil
       ctx.restore();
       break;
     }
-    case 'paratrooper':
+    case 'paratrooper': {
+      const paraImg = sprite(`paratrooper_${p.side}`);
+      if (paraImg) {
+        blit(ctx, paraImg, x, y + 2 * s, 20 * s, 0.5, 1);
+        break;
+      }
       ctx.strokeStyle = '#eee';
       ctx.lineWidth = Math.max(1, 1.5 * s);
       ctx.beginPath();
@@ -326,5 +476,6 @@ function drawProjectile(ctx: CanvasRenderingContext2D, cam: Camera, p: Projectil
       ctx.fillStyle = SIDE_COLOR[p.side];
       ctx.fillRect(x - 2 * s, y - 6 * s, 4 * s, 8 * s);
       break;
+    }
   }
 }
