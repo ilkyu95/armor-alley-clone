@@ -6,3 +6,5 @@ scripts/*.png
 .dev-server.pid
 .claude/settings.local.json
 art/raw/
+art/raw-*/
+art/preview-*/

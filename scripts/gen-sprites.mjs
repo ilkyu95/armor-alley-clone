@@ -17,20 +17,67 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const RAW_DIR = resolve(ROOT, 'art/raw');
-const OUT_DIR = resolve(ROOT, 'src/assets/sprites');
+// --style lofi generates a flat, low-detail variant. Each style keeps its own
+// raw cache; --out <dir> writes the processed sprites somewhere other than the
+// game's asset folder (for previewing a style before adopting it).
+const argv = process.argv.slice(2);
+const argValue = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
+const STYLE_NAME = argValue('--style') ?? 'painted';
+const RAW_DIR = resolve(ROOT, STYLE_NAME === 'painted' ? 'art/raw' : `art/raw-${STYLE_NAME}`);
+const OUT_DIR = resolve(ROOT, argValue('--out') ?? 'src/assets/sprites');
 
 const MODEL = process.env.OPENAI_IMAGE_MODEL ?? 'gpt-image-2';
 const QUALITY = process.env.OPENAI_IMAGE_QUALITY ?? 'medium';
 const BASE_URL = process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1';
 
 const KEY = '#FF00FF';
-const STYLE =
-  'Style: hand-painted 2D video game sprite for a side-scrolling military strategy game, ' +
-  'semi-realistic with slightly chunky readable proportions, rich shading and highlights, ' +
-  'thin dark outline, crisp clean silhouette. Strict flat orthographic side view (profile), ' +
-  'no perspective. A single object, centered, filling most of the frame, fully inside the frame. ' +
+const COMMON =
+  'Strict flat orthographic side view (profile), no perspective. A single object, centered, ' +
+  'filling most of the frame, fully inside the frame. ' +
   'No ground, no cast shadow, no scenery, no text, no logos, no insignia, no border.';
+const STYLES = {
+  painted:
+    'Style: hand-painted 2D video game sprite for a side-scrolling military strategy game, ' +
+    'semi-realistic with slightly chunky readable proportions, rich shading and highlights, ' +
+    'thin dark outline, crisp clean silhouette.',
+  lofi:
+    'Style: minimalist lo-fi flat vector game sprite. Big simple geometric shapes with slightly rounded corners, ' +
+    'chunky toy-like proportions, very low detail: no rivets, no panel lines, no small parts, no texture, no noise, ' +
+    'no gradients, no outline. Only flat colour fills: each surface uses one flat base tone plus at most one ' +
+    'flat darker shade and one flat lighter highlight. Calm, clean, soft muted palette, instantly readable silhouette.',
+};
+if (!STYLES[STYLE_NAME]) throw new Error(`unknown --style ${STYLE_NAME}`);
+const STYLE = `${STYLES[STYLE_NAME]} ${COMMON}`;
+const BG = {
+  painted: {
+    sky:
+      'Hand-painted 2D video game parallax background for a side-scrolling military strategy game: a wide daytime sky, ' +
+      'soft blue at the top fading to pale warm haze near the horizon, a few soft painterly clouds, and at the very ' +
+      'bottom a low band of distant hazy blue-green rolling hills and far mountains. Calm, low contrast, slightly ' +
+      'desaturated so foreground sprites stand out. The hills reach the bottom edge of the image. No foreground, ' +
+      'no objects, no buildings, no sun, no text, no border.',
+    ground:
+      'Hand-painted 2D video game ground texture for a side-scrolling game, flat front view filling the entire image ' +
+      'edge to edge: the top third is lush green grass seen from the front with small blades and a few tiny flowers, ' +
+      'below it brown earth with pebbles and roots getting darker toward the bottom. Perfectly horizontal layers, ' +
+      'uniform along the horizontal direction, no sky, no horizon, no objects, no text, no border.',
+  },
+  lofi: {
+    sky:
+      'Minimalist lo-fi flat vector parallax background for a side-scrolling game: a calm pastel sky as a few wide ' +
+      'flat horizontal colour bands from soft blue at the top to pale peach near the horizon, three or four simple ' +
+      'flat rounded clouds, and at the very bottom three overlapping layers of smooth simple rolling hills in flat ' +
+      'muted blue-green tones, lighter in the distance. Flat colour fills only: no gradients, no texture, no noise, ' +
+      'no outlines, no detail. The hills reach the bottom edge of the image. No objects, no buildings, no sun, ' +
+      'no text, no border.',
+    ground:
+      'Minimalist lo-fi flat vector ground for a side-scrolling game, flat front view filling the entire image edge ' +
+      'to edge: the top third is one flat muted green band with a slightly lighter thin stripe along its very top ' +
+      'and a gently wavy lower edge, below it a flat warm brown earth band with a few simple flat darker rounded ' +
+      'spots. Flat colour fills only, no gradients, no texture, no grass blades, no outlines. Perfectly horizontal ' +
+      'layers, no sky, no objects, no text, no border.',
+  },
+}[STYLE_NAME];
 const TEAM = 'The paintwork is a strong saturated royal blue (#3b82d9) with dark grey metal details.';
 const sprite = (subject) =>
   `${subject} ${STYLE} Background: perfectly flat uniform solid magenta ${KEY}, nothing else.`;
@@ -187,12 +234,7 @@ const SPRITES = [
     name: 'bg_sky',
     size: '1536x1024',
     opaque: true,
-    prompt:
-      'Hand-painted 2D video game parallax background for a side-scrolling military strategy game: a wide daytime sky, ' +
-      'soft blue at the top fading to pale warm haze near the horizon, a few soft painterly clouds, and at the very ' +
-      'bottom a low band of distant hazy blue-green rolling hills and far mountains. Calm, low contrast, slightly ' +
-      'desaturated so foreground sprites stand out. The hills reach the bottom edge of the image. No foreground, ' +
-      'no objects, no buildings, no sun, no text, no border.',
+    prompt: BG.sky,
     // full frame, just resized
     out: [['bg_sky', 1536, 'opaque']],
   },
@@ -200,11 +242,7 @@ const SPRITES = [
     name: 'ground',
     size: '1536x1024',
     opaque: true,
-    prompt:
-      'Hand-painted 2D video game ground texture for a side-scrolling game, flat front view filling the entire image ' +
-      'edge to edge: the top third is lush green grass seen from the front with small blades and a few tiny flowers, ' +
-      'below it brown earth with pebbles and roots getting darker toward the bottom. Perfectly horizontal layers, ' +
-      'uniform along the horizontal direction, no sky, no horizon, no objects, no text, no border.',
+    prompt: BG.ground,
     // crop: fraction of the image height [top, bottom] kept as the ground strip
     crop: [0.02, 0.4],
     out: [['ground', 1024, 'opaque']],
@@ -363,7 +401,7 @@ async function processSpec(spec) {
 
 // ---------------------------------------------------------------------- main
 
-const args = process.argv.slice(2);
+const args = argv;
 const flag = (name) => args.includes(name);
 const onlyArg = args.indexOf('--only');
 const only = onlyArg >= 0 ? new Set(args[onlyArg + 1].split(',')) : null;
