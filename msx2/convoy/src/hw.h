@@ -19,6 +19,13 @@ extern u8 spr_top, spr_pat, spr_kind;
 void spr(s16 wx);
 void sat_units(void);
 void sat_proj(void);
+extern u8 pal;
+extern u8 mus_tempo;
+extern u8 mus_a[8], mus_b[8];
+extern u16 sa_p;
+extern s8 sa_d;
+extern volatile u8 sa_t, sn_t;
+
 void wait_vbl(void);
 void vdp_reg(u8 value, u8 reg);
 void vdp_setwrt(u16 addr);

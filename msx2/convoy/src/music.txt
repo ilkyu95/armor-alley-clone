@@ -1,0 +1,33 @@
+# PSG music. One "song NAME tempo N" line, then channel lines:
+#   a: bass (PSG channel A, briefly taken over by sound effects)
+#   b: melody (PSG channel B)
+# Notes are NAME[#]OCTAVE:LENGTH (C2..B5), r = rest. LENGTH is in sixteenth
+# notes; tempo = VBlanks per sixteenth. Both channels must be equally long.
+
+song battle tempo 7
+b: A4:3 A4:1 C5:2 E5:2 D5:2 C5:2 B4:2 G4:2
+b: A4:4 E4:2 A4:2 C5:6 r:2
+b: F4:3 F4:1 A4:2 C5:2 B4:2 A4:2 G4:2 E4:2
+b: G4:4 D4:2 G4:2 B4:6 r:2
+b: A4:3 A4:1 C5:2 E5:2 G5:2 E5:2 D5:2 C5:2
+b: D5:4 A4:2 D5:2 F5:6 r:2
+b: E5:2 D5:2 C5:2 B4:2 C5:2 B4:2 A4:2 G#4:2
+b: A4:6 r:2 E4:2 E4:2 E4:2 r:2
+a: A2:2 E3:2 A2:2 E3:2 A2:2 E3:2 A2:2 E3:2
+a: A2:2 E3:2 A2:2 E3:2 A2:2 E3:2 A2:2 E3:2
+a: F2:2 C3:2 F2:2 C3:2 F2:2 C3:2 F2:2 C3:2
+a: G2:2 D3:2 G2:2 D3:2 G2:2 D3:2 G2:2 D3:2
+a: A2:2 E3:2 A2:2 E3:2 A2:2 E3:2 A2:2 E3:2
+a: D3:2 A2:2 D3:2 A2:2 D3:2 A2:2 D3:2 A2:2
+a: E2:2 B2:2 E2:2 B2:2 E2:2 B2:2 E2:2 B2:2
+a: A2:2 E3:2 A2:2 E3:2 E2:2 E2:2 E2:2 r:2
+
+song title tempo 9
+b: E4:4 A4:4 C5:4 B4:4
+b: A4:8 E4:8
+b: F4:4 A4:4 D5:4 C5:4
+b: B4:8 G#4:8
+a: A2:8 E3:8
+a: A2:8 C3:8
+a: D3:8 A2:8
+a: E2:8 E3:8

@@ -13,16 +13,194 @@ _want_kind::	.ds 32		; colour kind wanted for each sprite slot
 _spr_top::	.ds 1		; arguments of spr()
 _spr_pat::	.ds 1
 _spr_kind::	.ds 1
+_pal::		.ds 1		; 1 on a 50 Hz machine
+palcnt:		.ds 1
+_mus_tempo::	.ds 1		; VBlanks per sixteenth note
+; music channel state: 0-1 position, 2 VBlanks left, 3 volume, 4-5 song start
+; (0 = silent), 6 note volume, 7 current note
+_mus_a::	.ds 8
+_mus_b::	.ds 8
+; sound effects, set from C: a tone sweep on channel A and noise on channel C
+_sa_p::		.ds 2		; tone period
+_sa_d::		.ds 1		; signed period change per VBlank
+_sa_t::		.ds 1		; VBlanks left (write this last)
+_sn_t::		.ds 1		; noise VBlanks left
 
 	.area _CODE
 
-hook::				; called by the BIOS ISR on VBlank; must keep A
+hook::				; called by the BIOS ISR on every VBlank
 	push af
+	push bc
+	push de
 	push hl
+	push ix
 	ld hl, #_ticks
 	inc (hl)
+	call snd_tick
+	ld a, (_pal)		; 50 Hz: six sound ticks per five VBlanks
+	or a
+	jr z, 1$
+	ld hl, #palcnt
+	dec (hl)
+	jr nz, 1$
+	ld (hl), #5
+	call snd_tick
+1$:	pop ix
 	pop hl
+	pop de
+	pop bc
 	pop af
+	ret
+
+; ---------------------------------------------------------------------------
+; Sound driver, runs inside the VBlank interrupt: two music channels plus the
+; sound effects. Music data: (note, length) pairs, note 0 = rest, 0FFh = loop.
+; ---------------------------------------------------------------------------
+snd_tick:
+	ld ix, #_mus_a
+	ld c, #0
+	call chan
+	ld ix, #_mus_b
+	ld c, #1
+	call chan
+	ld a, (_sa_t)		; --- tone effect on channel A
+	or a
+	jr z, 3$
+	ld hl, (_sa_p)
+	xor a
+	out (0xA0), a
+	ld a, l
+	out (0xA1), a
+	ld a, #1
+	out (0xA0), a
+	ld a, h
+	out (0xA1), a
+	ld a, (_sa_d)
+	ld e, a
+	rlca
+	sbc a, a
+	ld d, a
+	add hl, de
+	ld (_sa_p), hl
+	ld a, (_sa_t)
+	ld b, a
+	cp #9
+	jr c, 1$
+	ld a, #8
+1$:	add a, #4
+	ld e, a
+	ld a, #8
+	out (0xA0), a
+	ld a, e
+	out (0xA1), a
+	dec b
+	ld a, b
+	ld (_sa_t), a
+	jr nz, 3$
+	ld ix, #_mus_a		; effect over: give channel A back to the bass
+	ld c, #0
+	ld e, #0
+	ld a, 4 (ix)
+	or 5 (ix)
+	jr z, 2$
+	ld a, 7 (ix)
+	or a
+	jr z, 2$
+	call setper
+	ld e, 3 (ix)
+2$:	ld a, #8
+	out (0xA0), a
+	ld a, e
+	out (0xA1), a
+3$:	ld a, (_sn_t)		; --- noise effect on channel C
+	or a
+	ret z
+	dec a
+	ld (_sn_t), a
+	cp #16
+	jr c, 4$
+	ld a, #15
+4$:	ld e, a
+	ld a, #10
+	out (0xA0), a
+	ld a, e
+	out (0xA1), a
+	ret
+
+chan:				; IX = channel state, C = PSG channel (0 or 1)
+	ld a, 4 (ix)
+	or 5 (ix)
+	ret z
+	dec 2 (ix)
+	jr nz, 4$
+	ld l, 0 (ix)		; next note
+	ld h, 1 (ix)
+	ld a, (hl)
+	cp #0xFF
+	jr nz, 1$
+	ld l, 4 (ix)
+	ld h, 5 (ix)
+	ld a, (hl)
+1$:	inc hl
+	ld e, (hl)
+	inc hl
+	ld 0 (ix), l
+	ld 1 (ix), h
+	ld 7 (ix), a
+	ld d, a
+	ld a, (_mus_tempo)
+	ld b, a
+	xor a
+2$:	add a, e
+	djnz 2$
+	ld 2 (ix), a
+	ld a, d
+	or a
+	jr nz, 3$
+	ld 3 (ix), #0		; rest
+	jr 5$
+3$:	call setper
+	ld a, 6 (ix)
+	ld 3 (ix), a
+	jr 5$
+4$:	ld a, 2 (ix)		; envelope: fade a step every 4 VBlanks
+	and #3
+	ret nz
+	ld a, 3 (ix)
+	cp #6
+	ret c
+	dec 3 (ix)
+5$:	ld a, c			; channel A belongs to the effect while one plays
+	or a
+	jr nz, 6$
+	ld a, (_sa_t)
+	or a
+	ret nz
+6$:	ld a, c
+	add a, #8
+	out (0xA0), a
+	ld a, 3 (ix)
+	out (0xA1), a
+	ret
+
+setper:				; A = note, C = PSG channel: set the tone period
+	add a, a
+	ld e, a
+	ld d, #0
+	ld hl, #_note_tab
+	add hl, de
+	ld a, c
+	add a, a
+	out (0xA0), a
+	ld a, (hl)
+	out (0xA1), a
+	ld a, c
+	add a, a
+	inc a
+	out (0xA0), a
+	inc hl
+	ld a, (hl)
+	out (0xA1), a
 	ret
 
 ; void wait_vbl(void)
@@ -217,9 +395,11 @@ _key_row::
 
 ; void psg(u8 reg, u8 value)
 _psg::
+	di
 	out (0xA0), a
 	ld a, l
 	out (0xA1), a
+	ei
 	ret
 
 ; ---------------------------------------------------------------------------
@@ -275,6 +455,7 @@ _spr::
 	ret
 
 ; void sat_units(void) - Unit is 8 bytes: type, side, x (16 bit), ...
+; Pattern = unit_pat[type] + 4 if facing left + 8 for the second step frame.
 ; With more than 8 sprites on the ground line the start index rotates every
 ; frame, so the ones the VDP drops flicker instead of vanishing.
 _sat_units::
@@ -284,9 +465,8 @@ _sat_units::
 	ld a, (_ground_sprites)
 	cp #8
 	jr c, 1$
-	ld a, (_frame)
-	and #15
-	add a, a
+	ld a, (_frame)		; rotate the draw order every other tick
+	and #0x1E
 	add a, a
 	add a, a
 	ld e, a
@@ -307,17 +487,23 @@ _sat_units::
 	inc hl
 	ld b, (hl)
 	push bc
-	ld c, a
+	ld b, a			; side
+	ld a, c
+	and #2
+	add a, a
+	add a, a
+	ld c, a			; second animation frame on every other 2 px
 	ld hl, #_unit_pat
 	add hl, de
-	ld a, c
+	ld a, b
 	add a, a
 	add a, a
 	add a, (hl)
+	add a, c
 	ld (_spr_pat), a
 	ld hl, #_unit_col
 	add hl, de
-	ld a, c
+	ld a, b
 	rrca
 	rrca
 	rrca

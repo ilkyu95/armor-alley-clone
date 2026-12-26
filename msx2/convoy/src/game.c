@@ -9,6 +9,7 @@
 #include "hw.h"
 #include <string.h>
 #include "gfx.h"
+#include "music.h"
 
 #define LEFT 0
 #define RIGHT 1
@@ -174,7 +175,7 @@ static u8 cmd[15];
 static u8 slot_kind[32];
 u8 ground_sprites;
 
-static u8 keys_now[4], keys_old[4];	/* rows 8, 5, 4, 3 */
+static u8 keys_now[6], keys_old[6];	/* rows 8, 5, 4, 3, 6, 7 */
 
 static u16 cmd_timer;
 enum { PS_PATROL, PS_RESUPPLY, PS_STRIKE, PS_DOGFIGHT };
@@ -184,13 +185,13 @@ static u16 ps_miscd;
 static u8 hud_shown[8];
 static u8 hud_qdirty;
 static u8 msg_t;
-static u16 rprev[28];
-static u8 rn;
+static u16 rprev[3][12];	/* radar dots drawn by each of the three passes */
+static u8 rcnt[3];
+static u16 *rp;
 
-static u8 sa_t;
-static u16 sa_p;
-static s8 sa_d;
-static u8 sn_t;
+static const u8 *cur_bass, *cur_melody;
+static u8 cur_tempo, music_on;
+static u8 shake, tick3, radar_cam;
 
 static s16 near_d, near_x;
 
@@ -221,9 +222,10 @@ static u8 onscreen(s16 x)
 	return sx > -32 && sx < 288;
 }
 
-/* ---- sound -------------------------------------------------------------- */
+/* ---- sound (the driver itself runs in the VBlank interrupt, see lib.s) --- */
 static void sfx_tone(u16 period, s8 delta, u8 len)
 {
+	sa_t = 0;
 	sa_p = period;
 	sa_d = delta;
 	sa_t = len;
@@ -234,45 +236,66 @@ static void sfx_noise(u8 len)
 	if (len > sn_t) sn_t = len;
 }
 
-static void sound_update(void)
+static void music_stop(void)
 {
-	if (sa_t) {
-		psg(0, (u8)sa_p);
-		psg(1, (u8)(sa_p >> 8));
-		psg(8, sa_t > 4 ? 12 : (sa_t << 1) + 4);
-		sa_p += sa_d;
-		if (--sa_t == 0) psg(8, 0);
-	}
-	if (sn_t) {
-		sn_t--;
-		psg(10, sn_t > 7 ? 15 : sn_t << 1);
-	}
+	__asm__("di");
+	mus_a[4] = 0; mus_a[5] = 0;
+	mus_b[4] = 0; mus_b[5] = 0;
+	__asm__("ei");
+	psg(8, 0);
+	psg(9, 0);
+}
+
+static void music_play(const u8 *bass, const u8 *melody, u8 tempo)
+{
+	music_stop();
+	cur_bass = bass;
+	cur_melody = melody;
+	cur_tempo = tempo;
+	if (!music_on) return;
+	__asm__("di");
+	mus_tempo = tempo;
+	mus_a[0] = mus_a[4] = (u8)(u16)bass;
+	mus_a[1] = mus_a[5] = (u8)((u16)bass >> 8);
+	mus_a[2] = 1; mus_a[3] = 0; mus_a[6] = 9; mus_a[7] = 0;
+	mus_b[0] = mus_b[4] = (u8)(u16)melody;
+	mus_b[1] = mus_b[5] = (u8)((u16)melody >> 8);
+	mus_b[2] = 1; mus_b[3] = 0; mus_b[6] = 11; mus_b[7] = 0;
+	__asm__("ei");
+}
+
+static void music_toggle(void)
+{
+	music_on ^= 1;
+	if (music_on) music_play(cur_bass, cur_melody, cur_tempo);
+	else music_stop();
 }
 
 static void sound_init(void)
 {
+	sa_t = 0;
+	sn_t = 0;
+	music_on = 1;
 	psg(8, 0);
 	psg(9, 0);
 	psg(10, 0);
 	psg(6, 16);
-	psg(7, 0x9E);		/* tone on A, noise on C */
-	sa_t = 0;
-	sn_t = 0;
+	psg(7, 0x9C);		/* tone on A and B, noise on C */
 }
 
 static void jingle(const u8 *notes)
 {
-	/* pairs of (period / 4, frames); 0 ends */
+	/* pairs of (note, VBlanks) on channel B; 0 ends. Music must be stopped. */
 	u8 n;
 	while (*notes) {
-		u16 p = (u16)notes[0] << 2;
-		psg(0, (u8)p);
-		psg(1, (u8)(p >> 8));
-		psg(8, 12);
+		u16 p = note_tab[notes[0]];
+		psg(2, (u8)p);
+		psg(3, (u8)(p >> 8));
+		psg(9, 12);
 		for (n = notes[1]; n; n--) wait_vbl();
 		notes += 2;
 	}
-	psg(8, 0);
+	psg(9, 0);
 }
 
 /* ---- text --------------------------------------------------------------- */
@@ -334,7 +357,8 @@ static void video_init(void)
 	vdp_reg(0x0F, 6);	/* sprite patterns 7800h */
 	vdp_reg(0x00, 7);
 	vdp_reg(0x08, 8);
-	v = (*(u8 *)0xFFE8 & 2) | 0x80;	/* keep 50/60 Hz, 212 lines */
+	pal = (*(u8 *)0x002B & 0x80) ? 1 : 0;	/* BIOS: bit 7 set = 50 Hz machine */
+	v = pal ? 0x82 : 0x80;		/* 212 lines */
 	*(u8 *)0xFFE8 = v;
 	vdp_reg(v, 9);
 	vdp_reg(0x00, 14);
@@ -513,6 +537,18 @@ static void redraw_structs(void)
 	blit_left = N_SOBJ;
 }
 
+/* underlines the part of the radar that is on screen (16 of 128 columns) */
+static void radar_window(u8 col)
+{
+	if (radar_cam != 0xFF) {
+		vdp_setwrt(7 * 128 + radar_cam);
+		vdp_fill(0, 16);
+	}
+	radar_cam = col;
+	vdp_setwrt(7 * 128 + col);
+	vdp_fill(0xCC, 16);
+}
+
 static void camera(void)
 {
 	Heli *h = &heli[0];
@@ -533,6 +569,8 @@ static void camera(void)
 	}
 	if (camx == old) return;
 	blit_left = N_SOBJ;
+	ph = (u8)(camx >> 4);
+	if (ph != radar_cam) radar_window(ph);
 	ph = (u8)(camx >> 1) & 3;
 	if (ph != pal_phase) {
 		static u8 pal[8];
@@ -556,7 +594,10 @@ static void add_expl(s16 x, s16 alt, u8 big)
 	expl[best].x = x;
 	expl[best].alt = alt < 0 ? 0 : (u8)alt;
 	expl[best].t = 8;
-	if (onscreen(x)) sfx_noise(big ? 14 : 8);
+	if (onscreen(x)) {
+		sfx_noise(big ? 28 : 16);
+		if (big) shake = 5;
+	}
 }
 
 static void heli_reset(u8 i)
@@ -640,7 +681,7 @@ static void dmg_balloon(u8 i, u8 d)
 	if (b->hp <= 0) {
 		b->dead = 1;
 		b->respawn = 94;	/* 25 s in think ticks */
-		if (onscreen(bunker_x[i])) sfx_tone(0x40, 24, 4);
+		if (onscreen(bunker_x[i])) sfx_tone(0x40, 12, 8);
 	}
 }
 
@@ -783,7 +824,7 @@ static void spawn_unit(u8 type, u8 side, s16 x)
 static void fire_missile(u8 side, s16 px, u8 alt, u8 tgt, s16 tx)
 {
 	spawn_proj(K_MISSILE, side, px, alt, tx >= px ? 21 : -21, 0, 12, 180, tgt);
-	if (onscreen(px)) sfx_tone(0x180, -24, 8);
+	if (onscreen(px)) sfx_tone(0x180, -12, 16);
 }
 
 static Proj P;		/* the projectile being updated (fixed copy: fast access) */
@@ -972,14 +1013,14 @@ static void heli_step(u8 i)
 		h->ammo--;
 		spawn_proj(K_BULLET, i, h->facing < 0 ? h->x - 10 : h->x + 10, h->alt + 6,
 			   (h->facing < 0 ? -64 : 64) + (s8)(h->vx >> 5), (s8)(h->vy >> 7), 1, 20, 0);
-		if (onscreen(h->x)) sfx_tone(0x50, 20, 2);
+		if (onscreen(h->x)) sfx_tone(0x50, 10, 4);
 	}
 	if (h->bomb && h->bombs && !h->bombcd && h->alt > 6) {
 		h->bombcd = 10;
 		h->bombs--;
 		spawn_proj(K_BOMB, i, h->x, h->alt, (s8)(h->vx >> 5),
 			   h->vy < 0 ? (s8)(h->vy >> 5) : 0, 14, 255, 0);
-		if (onscreen(h->x)) sfx_tone(0x60, 8, 12);
+		if (onscreen(h->x)) sfx_tone(0x60, 4, 24);
 	}
 	if (h->reqmis) {
 		u8 best = 0xFF, k;
@@ -1003,7 +1044,7 @@ static void heli_step(u8 i)
 			h->missiles--;
 			fire_missile(i, h->x, h->alt + 6, best, tx);
 		} else if (i == LEFT) {
-			sfx_tone(0x300, 0, 3);	/* nothing to lock on / no missiles */
+			sfx_tone(0x300, 0, 6);	/* nothing to lock on / no missiles */
 		}
 	}
 	if (h->reqpara && h->men && h->alt > 13) {
@@ -1077,7 +1118,7 @@ static void unit_think(Unit *u)
 			s8 d = near_x >= x ? 1 : -1;
 			u->cool = 6;
 			spawn_proj(K_SHELL, side, x + d * 9, 6, d * 16, 0, 8, 45, 0);
-			if (onscreen(x)) sfx_tone(0xA0, 32, 3);
+			if (onscreen(x)) sfx_tone(0xA0, 16, 5);
 		}
 		break;
 	}
@@ -1088,7 +1129,7 @@ static void unit_think(Unit *u)
 			b->side = side;		/* two men stay to hold it */
 			b->hp = 40;
 			structs_changed = 1;
-			if (onscreen(x)) sfx_tone(0x100, -16, 8);
+			if (onscreen(x)) sfx_tone(0x100, -8, 16);
 			u->hp -= 2;
 			if (u->hp <= 0) { u->type = U_NONE; return; }
 		}
@@ -1123,7 +1164,7 @@ static void unit_think(Unit *u)
 					t->dead = 0;
 					t->side = side;
 					structs_changed = 1;
-					if (onscreen(x)) sfx_tone(0x100, -16, 8);
+					if (onscreen(x)) sfx_tone(0x100, -8, 16);
 				}
 				u->type = U_NONE;	/* the crew stays with the turret */
 			}
@@ -1188,7 +1229,7 @@ static void turret_think(u8 i)
 	if (d > m) m = d;
 	if (!m) m = 1;
 	spawn_proj(K_BULLET, side, tx, 14, (s8)(bx * 28 / m), (s8)(by * 28 / m), 1, 28, 0);
-	if (onscreen(tx)) sfx_tone(0x70, 20, 2);
+	if (onscreen(tx)) sfx_tone(0x70, 10, 3);
 }
 
 static void balloon_tick(u8 i)
@@ -1242,7 +1283,7 @@ static void economy(void)
 		for (i = 0; i < qlen[s]; i++) queue[s][i] = queue[s][i + 1];
 		if (s == LEFT) {
 			hud_qdirty = 1;
-			sfx_tone(0xC0, -12, 4);
+			sfx_tone(0xC0, -6, 8);
 		}
 	}
 }
@@ -1380,22 +1421,26 @@ static void pilot(void)
 #define K3_C 0x01
 #define K3_E 0x04
 #define K3_I 0x40
+#define K6_F1 0x20
+#define K7_ESC 0x04
 
 static void read_keys(void)
 {
 	u8 i;
-	for (i = 0; i < 4; i++) keys_old[i] = keys_now[i];
+	for (i = 0; i < 6; i++) keys_old[i] = keys_now[i];
 	keys_now[0] = key_row(8);
 	keys_now[1] = key_row(5);
 	keys_now[2] = key_row(4);
 	keys_now[3] = key_row(3);
+	keys_now[4] = key_row(6);
+	keys_now[5] = key_row(7);
 }
 
 #define PRESSED(row, mask) ((keys_now[row] & (mask)) && !(keys_old[row] & (mask)))
 
 static void buy(u8 type)
 {
-	if (!order(LEFT, type)) sfx_tone(0x300, 0, 3);
+	if (!order(LEFT, type)) sfx_tone(0x300, 0, 6);
 }
 
 static void player_input(void)
@@ -1431,7 +1476,9 @@ static void hud_init(void)
 	at(0, 16); print("T4 M3 V2 I5 E2");
 	for (i = 0; i < 8; i++) hud_shown[i] = 0xFF;
 	hud_qdirty = 1;
-	rn = 0;
+	rcnt[0] = rcnt[1] = rcnt[2] = 0;
+	radar_cam = 0xFF;
+	radar_window(0);
 }
 
 static void hud_step(void)
@@ -1464,12 +1511,13 @@ static void hud_step(void)
 		}
 		break;
 	default:
-		v = paused;
+		v = paused ? 1 : (h->fuel < 25 && !h->dead && !h->landed) ? 2 : 0;
 		if (v != hud_shown[7]) {
 			hud_shown[7] = v;
-			txt_col = 0xFF;
+			txt_col = v == 2 ? 0xBB : 0xFF;
 			at(27, 16);
-			print(v ? "PAUSE" : "     ");
+			print(v == 1 ? "PAUSE" : v == 2 ? "FUEL!" : "     ");
+			if (v == 2) sfx_tone(0x90, 0, 20);
 		}
 		break;
 	}
@@ -1479,23 +1527,31 @@ static void rdot(s16 x, u8 row, u8 col)
 {
 	u16 a = ((u16)row << 7) + (x >> 4);
 	vdp_dot2((col << 4) | col, a);
-	rprev[rn++] = a;
+	*rp++ = a;
 }
 
-static void radar(void)
+/* The radar is redrawn in three passes on different ticks to spread the
+ * work: 0 = structures and helicopters, 1 = units 0-7, 2 = units 8-15. */
+static void radar(u8 pass)
 {
-	u8 i, n = rn;
-	Unit *u = units;
-	for (i = 0; i < n; i++) vdp_dot2(0, rprev[i]);
-	rn = 0;
-	for (i = 0; i < N_BUNKER; i++)
-		if (!bunkers[i].dead) rdot(bunker_x[i], 5, team_col[bunkers[i].side]);
-	for (i = 0; i < N_TURRET; i++)
-		rdot(turret_x[i], 5, turrets[i].dead ? 14 : team_col[turrets[i].side]);
-	for (i = 0; i < MAX_UNITS; i++, u++)
-		if (u->type) rdot(u->x, 5, u->type == U_VAN ? 15 : team_col[u->side]);
-	for (i = 0; i < 2; i++)
-		if (!heli[i].dead) rdot(heli[i].x, 4 - (heli[i].alt >> 5), i ? 13 : 15);
+	static u8 i, n;
+	static Unit *u;
+	rp = rprev[pass];
+	for (n = rcnt[pass]; n; n--) vdp_dot2(0, *rp++);
+	rp = rprev[pass];
+	if (!pass) {
+		for (i = 0; i < N_BUNKER; i++)
+			if (!bunkers[i].dead) rdot(bunker_x[i], 5, team_col[bunkers[i].side]);
+		for (i = 0; i < N_TURRET; i++)
+			rdot(turret_x[i], 5, turrets[i].dead ? 14 : team_col[turrets[i].side]);
+		for (i = 0; i < 2; i++)
+			if (!heli[i].dead) rdot(heli[i].x, 4 - (heli[i].alt >> 5), i ? 13 : 15);
+	} else {
+		u = pass == 1 ? units : units + 8;
+		for (i = 8; i; i--, u++)
+			if (u->type) rdot(u->x, 5, u->type == U_VAN ? 15 : team_col[u->side]);
+	}
+	rcnt[pass] = (u8)(rp - rprev[pass]);
 }
 
 /* ---- game --------------------------------------------------------------- */
@@ -1585,6 +1641,9 @@ static void play(void)
 	world_init();
 	draw_field();
 	hud_init();
+	music_play(mus_battle_a, mus_battle_b, MUS_BATTLE_TEMPO);
+	shake = 0;
+	tick3 = 0;
 	rng_s = ((u16)ticks << 8) | 0x5B;
 	last_tick = ticks;
 	slow_frames = 0;
@@ -1592,9 +1651,12 @@ static void play(void)
 
 	while (!status) {
 		/* one tick = two VBlanks (30 Hz); count ticks that took longer */
-		do { wait_vbl(); } while ((u8)(ticks - last_tick) < 2);
+		/* (50 Hz machines: every third tick is one VBlank, 30 Hz again) */
+		ph = 2;
+		if (pal && ++tick3 == 3) { tick3 = 0; ph = 1; }
+		do { wait_vbl(); } while ((u8)(ticks - last_tick) < ph);
 		t = ticks;
-		if ((u8)(t - last_tick) > 2) slow_frames++;
+		if ((u8)(t - last_tick) > ph) slow_frames++;
 		last_tick = t;
 		loops++;
 		frame++;
@@ -1603,6 +1665,12 @@ static void play(void)
 		blit_pump();
 		read_keys();
 		if (PRESSED(2, K4_P)) paused ^= 1;
+		if (PRESSED(4, K6_F1)) music_toggle();
+		if (PRESSED(5, K7_ESC)) status = 3;	/* back to the title */
+		if (shake) {		/* big explosion: jolt the display sideways */
+			shake--;
+			vdp_reg(!shake ? 0 : (shake & 1) ? 0x02 : 0x0E, 18);
+		}
 		if (!paused) {
 			gtime++;
 			player_input();
@@ -1618,8 +1686,9 @@ static void play(void)
 			if (units[ph + 8].type) unit_think(&units[ph + 8]);
 			if (ph < 4) { if (frame & 8) turret_think(ph); }
 			else balloon_tick(ph - 4);
-			if (ph == 1) radar();
-			else if (ph == 5) occ_rebuild();
+			if (ph == 5) occ_rebuild();
+			else if (ph == 4) radar(0);
+			else if (ph >= 6) radar(ph - 5);
 			projectiles();
 			economy();
 			commander();
@@ -1629,7 +1698,6 @@ static void play(void)
 		build_sat();
 		blit_pump();
 		hud_step();
-		sound_update();
 		if (!(frame & 7)) debug_out();
 	}
 }
@@ -1657,12 +1725,16 @@ static void title(void)
 	at(3, 108); print("BUY  T TANK $4   M AA $3");
 	at(3, 118); print("     V VAN  $2   I INF $5");
 	at(3, 128); print("     E ENGINEER $2");
-	at(3, 144); print("LAND ON YOUR PAD TO REFUEL");
+	at(3, 142); print("LAND ON YOUR PAD TO REFUEL");
+	at(3, 154); print("P PAUSE  F1 MUSIC  ESC QUIT");
 	txt_col = 0xDD;
 	at(4, 172); print("PRESS 1 EASY  2 NORMAL");
 	at(4, 182); print("      3 HARD");
+	music_play(mus_title_a, mus_title_b, MUS_TITLE_TEMPO);
 	for (;;) {
 		wait_vbl();
+		read_keys();
+		if (PRESSED(4, K6_F1)) music_toggle();
 		k = key_row(0);
 		if (k & 0x02) { difficulty = 0; break; }
 		if (k & 0x04) { difficulty = 1; break; }
@@ -1672,9 +1744,13 @@ static void title(void)
 
 static void result(void)
 {
-	static const u8 win[] = {107, 8, 85, 8, 71, 8, 53, 24, 0};
-	static const u8 lose[] = {107, 12, 127, 12, 151, 12, 214, 30, 0};
+	static const u8 win[] = {34, 8, 38, 8, 41, 8, 46, 24, 0};	/* A4 C#5 E5 A5 */
+	static const u8 lose[] = {34, 12, 31, 12, 29, 12, 22, 30, 0};	/* A4 F#4 E4 A3 */
 	u8 n;
+	music_stop();
+	vdp_reg(0, 18);
+	if (status == 3) return;
+	sn_t = 0;
 	psg(10, 0);
 	fill(48, 88, 160, 32, 0);
 	vdp_wait();
