@@ -45,6 +45,10 @@ const STYLES = {
     'chunky toy-like proportions, very low detail: no rivets, no panel lines, no small parts, no texture, no noise, ' +
     'no gradients, no outline. Only flat colour fills: each surface uses one flat base tone plus at most one ' +
     'flat darker shade and one flat lighter highlight. Calm, clean, soft muted palette, instantly readable silhouette.',
+  '8bit':
+    'Style: authentic 8-bit NES-era pixel art game sprite. Very low resolution with large, clearly visible square ' +
+    'pixels on a strict pixel grid, a tiny limited palette of about six flat colours, hard pixel edges, ' +
+    'no anti-aliasing, no gradients, no blur, no dithering noise, one-pixel dark outline, bold simple readable shapes.',
 };
 if (!STYLES[STYLE_NAME]) throw new Error(`unknown --style ${STYLE_NAME}`);
 const STYLE = `${STYLES[STYLE_NAME]} ${COMMON}`;
@@ -77,7 +81,24 @@ const BG = {
       'spots. Flat colour fills only, no gradients, no texture, no grass blades, no outlines. Perfectly horizontal ' +
       'layers, no sky, no objects, no text, no border.',
   },
+  '8bit': {
+    sky:
+      'Authentic 8-bit NES-era pixel art background for a side-scrolling game: very low resolution with large clearly ' +
+      'visible square pixels, tiny limited palette, hard pixel edges, no anti-aliasing, no gradients. A plain flat ' +
+      'light blue sky with a few small blocky white pixel clouds, and at the very bottom a low band of simple blocky ' +
+      'pixel hills in two flat green-teal tones. The hills reach the bottom edge. No objects, no buildings, no sun, ' +
+      'no text, no border.',
+    ground:
+      'Authentic 8-bit NES-era pixel art ground tile texture for a side-scrolling game, flat front view filling the ' +
+      'entire image edge to edge: very low resolution with large clearly visible square pixels, tiny limited palette, ' +
+      'hard pixel edges, no gradients. The top third is flat green grass with a jagged pixel fringe at its lower edge, ' +
+      'below it brown dirt with a sparse pattern of darker pixel specks. Perfectly horizontal layers, no sky, ' +
+      'no objects, no text, no border.',
+  },
 }[STYLE_NAME];
+// 8-bit sprites are stored as chunky pixels: downsampled by this factor, then
+// scaled back up with nearest-neighbour so the game's smoothing can't blur them.
+const PIXEL = STYLE_NAME === '8bit' ? 3 : 1;
 const TEAM = 'The paintwork is a strong saturated royal blue (#3b82d9) with dark grey metal details.';
 const sprite = (subject) =>
   `${subject} ${STYLE} Background: perfectly flat uniform solid magenta ${KEY}, nothing else.`;
@@ -386,16 +407,23 @@ async function processSpec(spec) {
   }
   for (const [file, width, variant] of spec.out) {
     const { data, info } = await sharp(base)
-      .resize({ width, kernel: 'lanczos3' })
+      .resize({ width: Math.round(width / PIXEL), kernel: PIXEL > 1 ? 'nearest' : 'lanczos3' })
       .ensureAlpha()
       .raw()
       .toBuffer({ resolveWithObject: true });
     recolor(data, variant);
+    if (PIXEL > 1) for (let i = 3; i < data.length; i += 4) data[i] = data[i] < 128 ? 0 : 255;
     let out = sharp(data, { raw: info });
+    if (PIXEL > 1) {
+      // re-wrap: sharp applies resize before reading raw input options otherwise
+      out = sharp(await out.png().toBuffer()).resize({ width: info.width * PIXEL, kernel: 'nearest' });
+    }
     if (variant === 'opaque') out = out.removeAlpha();
-    const buf = await out.webp({ quality: variant === 'opaque' ? 82 : 90, alphaQuality: 95, effort: 6 }).toBuffer();
+    const buf = await out
+      .webp(PIXEL > 1 ? { lossless: true, effort: 6 } : { quality: variant === 'opaque' ? 82 : 90, alphaQuality: 95, effort: 6 })
+      .toBuffer();
     await writeFile(resolve(OUT_DIR, `${file}.webp`), buf);
-    console.log(`  ${file}.webp  ${info.width}x${info.height}  ${(buf.length / 1024).toFixed(1)} KB`);
+    console.log(`  ${file}.webp  ${info.width * PIXEL}x${info.height * PIXEL}  ${(buf.length / 1024).toFixed(1)} KB`);
   }
 }
 
