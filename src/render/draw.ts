@@ -108,11 +108,21 @@ function drawPaintedBackground(
   // sky: flat colour from the art's top-left pixel, then the scenery strip
   // anchored to the ground line; distant scenery scrolls slower (parallax)
   ctx.drawImage(sky, 0, 0, 1, 1, 0, 0, width, gy);
-  const skyK = Math.max(1, Math.round(gy / sky.naturalHeight));
-  tileMirrored(ctx, sky, -cam.x * cam.scale * 0.25, gy - sky.naturalHeight * skyK, skyK, width);
+  const skyK = Math.max(1, Math.round(px * 4)); // distant scenery: chunkier pixels than units
+  const skyTop = gy - sky.naturalHeight * skyK;
+  tileMirrored(ctx, sky, -cam.x * cam.scale * 0.25, skyTop, skyK, width);
+  // the art only reaches partway up: repeat its cloud rows (the part above the
+  // hills) in two sparser bands higher up, each drifting slower and offset sideways
+  const cloudRows = Math.floor(sky.naturalHeight * 0.52);
+  const bandH = cloudRows * skyK;
+  for (let band = 1; band <= 2; band++) {
+    const y = skyTop - bandH * (1 + 1.7 * (band - 1));
+    const shift = band * 0.37 * sky.naturalWidth * skyK;
+    tileMirrored(ctx, sky, -cam.x * cam.scale * (0.25 - 0.07 * band) - shift, y, skyK, width, cloudRows);
+  }
   // ground: dirt colour from the art's bottom-left pixel, grass strip on top
   ctx.drawImage(ground, 0, ground.naturalHeight - 1, 1, 1, 0, gy, width, height - gy);
-  const groundK = Math.max(1, Math.round((height - gy) / ground.naturalHeight));
+  const groundK = Math.max(1, Math.round(px * 2));
   tileMirrored(ctx, ground, -cam.x * cam.scale, gy - groundK, groundK, width);
   return true;
 }
@@ -128,22 +138,23 @@ function tileMirrored(
   y: number,
   k: number,
   width: number,
+  rows = img.naturalHeight, // only the top `rows` art rows are drawn
 ): void {
   const smooth = ctx.imageSmoothingEnabled;
   ctx.imageSmoothingEnabled = false;
   const w = img.naturalWidth * k;
-  const h = img.naturalHeight * k;
+  const h = rows * k;
   y = Math.round(y);
   const first = Math.floor(-offsetX / w);
   for (let i = first; offsetX + i * w < width; i++) {
     const x = Math.round(offsetX + i * w);
     if (i % 2 === 0) {
-      ctx.drawImage(img, x, y, w, h);
+      ctx.drawImage(img, 0, 0, img.naturalWidth, rows, x, y, w, h);
     } else {
       ctx.save();
       ctx.translate(x + w, y);
       ctx.scale(-1, 1);
-      ctx.drawImage(img, 0, 0, w, h);
+      ctx.drawImage(img, 0, 0, img.naturalWidth, rows, 0, 0, w, h);
       ctx.restore();
     }
   }

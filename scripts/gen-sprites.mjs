@@ -83,18 +83,22 @@ const BG = {
       'layers, no sky, no objects, no text, no border.',
   },
   '8bit': {
+    // drawn 3 screen cells per art pixel over the lower half of the sky; the
+    // renderer extends the flat top colour upward, so the top rows must be plain
     sky:
-      'Authentic 8-bit NES-era pixel art background for a side-scrolling game: very low resolution with large clearly ' +
-      'visible square pixels, tiny limited palette, hard pixel edges, no anti-aliasing, no gradients. A plain flat ' +
-      'light blue sky with a few small blocky white pixel clouds, and at the very bottom a low band of simple blocky ' +
-      'pixel hills in two flat green-teal tones. The hills reach the bottom edge. No objects, no buildings, no sun, ' +
-      'no text, no border.',
+      'Authentic 8-bit NES-era pixel art background for a side-scrolling game: crisp square pixels on a strict pixel ' +
+      'grid, small fine pixels, tiny limited palette, hard pixel edges, no anti-aliasing, no gradients, no dithering. ' +
+      'A plain single flat light blue sky (#63c0ff) with several small pixel clouds of different sizes scattered in ' +
+      'the middle of the image; no cloud touches the top edge and the top rows are plain sky. The bottom third is two ' +
+      'overlapping layers of rolling pixel hills with stepped pixel slopes in two flat green-teal tones, the nearer ' +
+      'layer darker, with a few tiny pixel trees on the ridges. The hills reach the bottom edge. No buildings, ' +
+      'no sun, no text, no border.',
     ground:
-      'Authentic 8-bit NES-era pixel art ground tile texture for a side-scrolling game, flat front view filling the ' +
-      'entire image edge to edge: very low resolution with large clearly visible square pixels, tiny limited palette, ' +
-      'hard pixel edges, no gradients. The top third is flat green grass with a jagged pixel fringe at its lower edge, ' +
-      'below it brown dirt with a sparse pattern of darker pixel specks. Perfectly horizontal layers, no sky, ' +
-      'no objects, no text, no border.',
+      'Authentic 8-bit NES-era pixel art ground texture for a side-scrolling game, flat front view filling the ' +
+      'entire image edge to edge: crisp square pixels on a strict pixel grid, small fine pixels, tiny limited palette, ' +
+      'hard pixel edges, no gradients. The top third is green grass in two flat greens with small scattered pixel ' +
+      'tufts and a jagged pixel fringe at its lower edge, below it brown dirt with a sparse pattern of darker pixel ' +
+      'specks and a few small pixel stones. Perfectly horizontal layers, no sky, no objects, no text, no border.',
   },
 }[STYLE_NAME];
 const PIXEL_ART = STYLE_NAME === '8bit';
@@ -268,7 +272,7 @@ const SPRITES = [
   },
   {
     name: 'bg_sky',
-    cells: 240,
+    cells: 256,
     size: '1536x1024',
     opaque: true,
     prompt: BG.sky,
@@ -277,7 +281,7 @@ const SPRITES = [
   },
   {
     name: 'ground',
-    cells: 120,
+    cells: 256,
     size: '1536x1024',
     opaque: true,
     prompt: BG.ground,
