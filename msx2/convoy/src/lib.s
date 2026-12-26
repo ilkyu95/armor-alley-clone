@@ -1,0 +1,475 @@
+; Hardware routines for SDCC (z80, __sdcccall(1): 8-bit arg in A, 16-bit in
+; HL, second arg in L or DE; 8-bit result in A). IX is never touched.
+	.module lib
+
+	.area _DATA
+_ticks::	.ds 1		; incremented on every VBlank
+_txt_addr::	.ds 2		; VRAM address of the next character
+_txt_col::	.ds 1		; text colour * 11h
+_camx::		.ds 2		; camera x (world px of the screen's left edge)
+_sat::		.ds 129		; sprite attribute buffer
+_sat_n::	.ds 1
+_want_kind::	.ds 32		; colour kind wanted for each sprite slot
+_spr_top::	.ds 1		; arguments of spr()
+_spr_pat::	.ds 1
+_spr_kind::	.ds 1
+
+	.area _CODE
+
+hook::				; called by the BIOS ISR on VBlank; must keep A
+	push af
+	push hl
+	ld hl, #_ticks
+	inc (hl)
+	pop hl
+	pop af
+	ret
+
+; void wait_vbl(void)
+_wait_vbl::
+	ld hl, #_ticks
+	ld a, (hl)
+1$:	halt
+	cp (hl)
+	jr z, 1$
+	ret
+
+; void vdp_reg(u8 value, u8 reg)
+_vdp_reg::
+	di
+	out (0x99), a
+	ld a, l
+	or #0x80
+	out (0x99), a
+	ei
+	ret
+
+; void vdp_setwrt(u16 addr) - VRAM write address 0..FFFFh. Keeps HL, DE, BC.
+_vdp_setwrt::
+	ld a, h
+	rlca
+	rlca
+	and #3
+	di
+	out (0x99), a
+	ld a, #0x8E
+	out (0x99), a
+	ld a, l
+	out (0x99), a
+	ld a, h
+	and #0x3F
+	or #0x40
+	out (0x99), a
+	ei
+	ret
+
+; void vdp_write(const u8 *src, u16 count)
+_vdp_write::
+	ld c, #0x98
+	ld a, e
+	or a
+	jr z, 1$
+	ld b, e
+	otir
+1$:	ld a, d
+	or a
+	ret z
+	ld b, #0
+2$:	otir
+	dec a
+	jr nz, 2$
+	ret
+
+; void vdp_fill(u8 value, u16 count)
+_vdp_fill::
+	ld c, a
+1$:	ld a, c
+	out (0x98), a
+	dec de
+	ld a, d
+	or e
+	jr nz, 1$
+	ret
+
+; void vdp_dot2(u8 value, u16 addr) - one byte at addr and at addr + 128
+_vdp_dot2::
+	ld c, a
+	ex de, hl
+	call _vdp_setwrt
+	ld a, c
+	out (0x98), a
+	ld de, #128
+	add hl, de
+	call _vdp_setwrt
+	ld a, c
+	out (0x98), a
+	ret
+
+; u8 vdp_busy(void) - 1 while the command engine is running
+_vdp_busy::
+	di
+	ld a, #2
+	out (0x99), a
+	ld a, #0x8F
+	out (0x99), a
+	in a, (0x99)
+	ld l, a
+	xor a
+	out (0x99), a
+	ld a, #0x8F
+	out (0x99), a
+	ei
+	ld a, l
+	and #1
+	ret
+
+; void vdp_wait(void). Keeps HL.
+_vdp_wait::
+	push hl
+1$:	call _vdp_busy
+	jr nz, 1$
+	pop hl
+	ret
+
+; void vdp_cmd(const u8 *regs) - 15 bytes for R#32..R#46, waits for idle first
+_vdp_cmd::
+	call _vdp_wait
+	di
+	ld a, #32
+	out (0x99), a
+	ld a, #0x91
+	out (0x99), a
+	ld bc, #0x0F9B
+	otir
+	ei
+	ret
+
+; void vdp_pal(u8 first, const u8 *data) - 4 entries (8 bytes)
+_vdp_pal4::
+	ld b, #8
+	jr pal
+; void vdp_pal16(u8 first, const u8 *data) - 16 entries
+_vdp_pal16::
+	ld b, #32
+pal:	di
+	out (0x99), a
+	ld a, #0x90
+	out (0x99), a
+	ex de, hl
+	ld c, #0x9A
+	otir
+	ei
+	ret
+
+; void putc(u8 ch) - draws an 8x8 BIOS font character at txt_addr (SCREEN 5)
+_putc::
+	ld l, a
+	ld h, #0
+	add hl, hl
+	add hl, hl
+	add hl, hl
+	ld bc, (0x0004)
+	add hl, bc
+	ex de, hl
+	ld hl, (_txt_addr)
+	ld b, #8
+1$:	push bc
+	call _vdp_setwrt
+	ld a, (de)
+	inc de
+	ld c, a
+	ld b, #4
+2$:	xor a
+	rl c
+	jr nc, 3$
+	or #0xF0
+3$:	rl c
+	jr nc, 4$
+	or #0x0F
+4$:	push hl
+	ld hl, #_txt_col
+	and (hl)
+	pop hl
+	out (0x98), a
+	djnz 2$
+	ld bc, #128
+	add hl, bc
+	pop bc
+	djnz 1$
+	ld hl, (_txt_addr)
+	ld bc, #4
+	add hl, bc
+	ld (_txt_addr), hl
+	ret
+
+; u8 key_row(u8 row) - keyboard matrix row, 1 bits = pressed
+_key_row::
+	ld b, a
+	di
+	in a, (0xAA)
+	and #0xF0
+	or b
+	out (0xAA), a
+	in a, (0xA9)
+	ei
+	cpl
+	ret
+
+; void psg(u8 reg, u8 value)
+_psg::
+	out (0xA0), a
+	ld a, l
+	out (0xA1), a
+	ret
+
+; ---------------------------------------------------------------------------
+; Sprite list building (hot path, so not in C)
+; ---------------------------------------------------------------------------
+GROUND_Y = 184
+
+; void spr(s16 wx) - adds a sprite whose left edge is at world x `wx`, using
+; spr_top (screen line), spr_pat and spr_kind. Clips against the screen;
+; -15..-1 uses the early clock bit (kind | 80h). Keeps IX.
+_spr::
+	ld de, (_camx)
+	or a
+	sbc hl, de
+	ld a, (_spr_kind)
+	ld c, a
+	ld a, h
+	or a
+	jr z, 2$
+	inc a
+	ret nz
+	ld a, l
+	cp #0xF1
+	ret c
+	add a, #32
+	ld l, a
+	set 7, c
+2$:	ld a, (_sat_n)
+	cp #32
+	ret nc
+	ld e, a
+	ld d, #0
+	inc a
+	ld (_sat_n), a
+	push hl
+	ld hl, #_want_kind
+	add hl, de
+	ld (hl), c
+	ex de, hl
+	add hl, hl
+	add hl, hl
+	ld de, #_sat
+	add hl, de
+	pop de
+	ld a, (_spr_top)
+	dec a
+	ld (hl), a
+	inc hl
+	ld (hl), e
+	inc hl
+	ld a, (_spr_pat)
+	ld (hl), a
+	ret
+
+; void sat_units(void) - Unit is 8 bytes: type, side, x (16 bit), ...
+; With more than 8 sprites on the ground line the start index rotates every
+; frame, so the ones the VDP drops flicker instead of vanishing.
+_sat_units::
+	ld a, #(GROUND_Y - 16)
+	ld (_spr_top), a
+	ld hl, #_units
+	ld a, (_ground_sprites)
+	cp #8
+	jr c, 1$
+	ld a, (_frame)
+	and #15
+	add a, a
+	add a, a
+	add a, a
+	ld e, a
+	ld d, #0
+	add hl, de
+1$:	ld b, #16
+2$:	ld a, (hl)
+	or a
+	jr z, 5$
+	push hl
+	push bc
+	ld e, a
+	ld d, #0
+	inc hl
+	ld a, (hl)
+	inc hl
+	ld c, (hl)
+	inc hl
+	ld b, (hl)
+	push bc
+	ld c, a
+	ld hl, #_unit_pat
+	add hl, de
+	ld a, c
+	add a, a
+	add a, a
+	add a, (hl)
+	ld (_spr_pat), a
+	ld hl, #_unit_col
+	add hl, de
+	ld a, c
+	rrca
+	rrca
+	rrca
+	or (hl)
+	ld (_spr_kind), a
+	pop hl
+	ld de, #-8
+	add hl, de
+	call _spr
+	pop bc
+	pop hl
+5$:	ld de, #8
+	add hl, de
+	ld a, l
+	cp #<(_units + 128)
+	jr nz, 6$
+	ld a, h
+	cp #>(_units + 128)
+	jr nz, 6$
+	ld hl, #_units
+6$:	djnz 2$
+	ret
+
+; void sat_proj(void) - Proj is 16 bytes: kind, side, x (1/16 px), y (1/16 px)
+_sat_proj::
+	ld hl, #_proj
+	ld b, #14
+1$:	ld a, (hl)
+	or a
+	jr z, 4$
+	push hl
+	push bc
+	ld e, a
+	ld d, #0
+	inc hl
+	ld c, (hl)
+	inc hl
+	push hl
+	inc hl
+	inc hl
+	ld a, (hl)
+	inc hl
+	ld h, (hl)
+	ld l, a
+	add hl, hl
+	add hl, hl
+	add hl, hl
+	add hl, hl		; H = altitude in px
+	ld a, h
+	cp #151
+	jr nc, 2$
+	ld a, #(GROUND_Y - 8)
+	sub h
+	ld (_spr_top), a
+	ld hl, #_proj_pat
+	add hl, de
+	ld a, (hl)
+	ld (_spr_pat), a
+	ld hl, #_proj_col
+	add hl, de
+	ld a, c
+	rrca
+	rrca
+	rrca
+	or (hl)
+	ld (_spr_kind), a
+	pop hl
+	ld a, (hl)
+	inc hl
+	ld h, (hl)
+	ld l, a
+	srl h
+	rr l
+	srl h
+	rr l
+	srl h
+	rr l
+	srl h
+	rr l
+	ld de, #-8
+	add hl, de
+	call _spr
+	jr 3$
+2$:	pop hl
+3$:	pop bc
+	pop hl
+4$:	ld de, #16
+	add hl, de
+	djnz 1$
+	ret
+
+; void slot_colour(u8 slot, u8 kind) - writes the 16 line colours of a sprite
+; slot. kind = colour set (bits 0-4) | team (bits 5-6) | early clock (bit 7);
+; 0FFh entries in spr_colors are replaced by the team colour.
+_slot_colour::
+	ld c, l
+	ld l, a
+	ld h, #0
+	add hl, hl
+	add hl, hl
+	add hl, hl
+	add hl, hl
+	ld de, #0x7400
+	add hl, de
+	call _vdp_setwrt
+	ld a, c
+	rlca
+	rlca
+	rlca
+	and #3
+	ld e, a
+	ld d, #0
+	ld hl, #_team_col
+	add hl, de
+	ld d, (hl)
+	ld a, c
+	and #0x80
+	ld e, a
+	ld a, c
+	and #31
+	ld l, a
+	ld h, #0
+	add hl, hl
+	add hl, hl
+	add hl, hl
+	add hl, hl
+	ld bc, #_spr_colors
+	add hl, bc
+	ld b, #16
+1$:	ld a, (hl)
+	inc hl
+	cp #0xFF
+	jr nz, 2$
+	ld a, d
+2$:	or e
+	out (0x98), a
+	djnz 1$
+	ret
+
+; u8 joy_read(void) - joystick port 1: bit 0 up, 1 down, 2 left, 3 right,
+; 4 button A, 5 button B (1 = pressed)
+_joy_read::
+	di
+	ld a, #15
+	out (0xA0), a
+	in a, (0xA2)
+	and #0xBF
+	out (0xA1), a
+	ld a, #14
+	out (0xA0), a
+	in a, (0xA2)
+	ei
+	cpl
+	and #0x3F
+	ret

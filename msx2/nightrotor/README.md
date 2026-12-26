@@ -1,6 +1,6 @@
 # NIGHT ROTOR — MSX2 테스트 게임
 
-MSX2 개발 툴체인과 하드웨어 기능을 검증하기 위한 작은 슈팅 게임입니다. 전체 계획은 [PLAN.md](PLAN.md)에 있습니다.
+MSX2 개발 툴체인과 하드웨어 기능을 검증하기 위한 작은 슈팅 게임입니다. 전체 계획은 [PLAN.md](../PLAN.md)에 있습니다.
 
 ![screenshot](docs/screenshot.png)
 
