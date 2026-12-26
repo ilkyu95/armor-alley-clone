@@ -110,21 +110,55 @@ function drawPaintedBackground(
   ctx.drawImage(sky, 0, 0, 1, 1, 0, 0, width, gy);
   const skyK = Math.max(1, Math.round(px * 4)); // distant scenery: chunkier pixels than units
   const skyTop = gy - sky.naturalHeight * skyK;
+  // (stars go on after the hills so they can be limited to the open sky above them)
   tileMirrored(ctx, sky, -cam.x * cam.scale * 0.25, skyTop, skyK, width);
-  // the art only reaches partway up: repeat its cloud rows (the part above the
-  // hills) in two sparser bands higher up, each drifting slower and offset sideways
-  const cloudRows = Math.floor(sky.naturalHeight * 0.52);
-  const bandH = cloudRows * skyK;
-  for (let band = 1; band <= 2; band++) {
-    const y = skyTop - bandH * (1 + 1.7 * (band - 1));
-    const shift = band * 0.37 * sky.naturalWidth * skyK;
-    tileMirrored(ctx, sky, -cam.x * cam.scale * (0.25 - 0.07 * band) - shift, y, skyK, width, cloudRows);
-  }
+  drawNightSky(ctx, cam, skyTop, skyK, width);
   // ground: dirt colour from the art's bottom-left pixel, grass strip on top
   ctx.drawImage(ground, 0, ground.naturalHeight - 1, 1, 1, 0, gy, width, height - gy);
   const groundK = Math.max(1, Math.round(px * 2));
   tileMirrored(ctx, ground, -cam.x * cam.scale, gy - groundK, groundK, width);
   return true;
+}
+
+/** Cheap deterministic 0..1 hash (render-only; never feeds game logic). */
+function hash01(n: number): number {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+/** Stars and a moon as whole art pixels above the hill art; they drift very slowly. */
+function drawNightSky(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera,
+  skyTop: number,
+  k: number,
+  width: number,
+): void {
+  const limit = skyTop + k * 20; // open sky reaches a little into the art's plain top rows
+  const cell = Math.max(2, k); // one star = one sky art pixel
+  const period = 1600; // star field repeats every `period` screen px
+  const scroll = cam.x * cam.scale * 0.05;
+  for (let i = 0; i < 90; i++) {
+    const sx = (((hash01(i) * period - scroll) % period) + period) % period;
+    const sy = hash01(i + 500) * limit;
+    const bright = hash01(i + 900);
+    ctx.fillStyle = bright > 0.8 ? '#ffffff' : bright > 0.4 ? '#aab4e8' : '#5d689e';
+    for (let x = sx; x < width; x += period) {
+      ctx.fillRect(Math.floor(x / cell) * cell, Math.floor(sy / cell) * cell, cell, cell);
+    }
+  }
+  // blocky crescent moon, fixed on screen
+  const m = cell * 2;
+  const mx = Math.floor((width * 0.78) / m) * m;
+  const my = Math.floor((limit * 0.22) / m) * m;
+  for (let r = -4; r <= 4; r++) {
+    for (let c = -4; c <= 4; c++) {
+      if (c * c + r * r > 17) continue; // outside the disc
+      if ((c - 2) * (c - 2) + (r + 1) * (r + 1) <= 11) continue; // bitten out by the shadow
+      ctx.fillStyle = '#f2ecc0';
+      ctx.fillRect(mx + c * m, my + r * m, m, m);
+    }
+  }
 }
 
 /**
@@ -318,7 +352,7 @@ function drawBalloon(
   const bob = Math.sin(time * 1.3 + b.x) * 4; // visual only; collision uses b.y
   const y = cam.sy(b.y + b.h / 2) + bob * s;
   // tether chain
-  ctx.strokeStyle = 'rgba(40,40,40,0.55)';
+  ctx.strokeStyle = sprite(`balloon_${b.side}`) ? 'rgba(170,180,210,0.6)' : 'rgba(40,40,40,0.55)';
   ctx.lineWidth = Math.max(1, 1 * s);
   ctx.beginPath();
   ctx.moveTo(x, y + 12 * s);
@@ -462,11 +496,11 @@ function drawProjectile(ctx: CanvasRenderingContext2D, cam: Camera, p: Projectil
       ctx.fillRect(x - 2 * s, y - 1 * s, 4 * s, 2 * s);
       break;
     case 'shell':
-      ctx.fillStyle = '#333';
+      ctx.fillStyle = enhanced ? '#c9ced8' : '#333'; // light on the night sky
       ctx.fillRect(x - 3 * s, y - 2 * s, 6 * s, 3 * s);
       break;
     case 'bomb':
-      ctx.fillStyle = '#222';
+      ctx.fillStyle = enhanced ? '#b4bac6' : '#222';
       ctx.beginPath();
       ctx.ellipse(x, y, 3 * s, 5 * s, 0, 0, Math.PI * 2);
       ctx.fill();

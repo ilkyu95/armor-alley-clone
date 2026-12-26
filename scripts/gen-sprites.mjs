@@ -83,22 +83,21 @@ const BG = {
       'layers, no sky, no objects, no text, no border.',
   },
   '8bit': {
-    // drawn 3 screen cells per art pixel over the lower half of the sky; the
-    // renderer extends the flat top colour upward, so the top rows must be plain
+    // Night scene, kept deliberately plain. The renderer extends the flat top
+    // colour upward and adds stars and a moon itself, so the art has neither.
     sky:
-      'Authentic 8-bit NES-era pixel art background for a side-scrolling game: crisp square pixels on a strict pixel ' +
-      'grid, small fine pixels, tiny limited palette, hard pixel edges, no anti-aliasing, no gradients, no dithering. ' +
-      'A plain single flat light blue sky (#63c0ff) with several small pixel clouds of different sizes scattered in ' +
-      'the middle of the image; no cloud touches the top edge and the top rows are plain sky. The bottom third is two ' +
-      'overlapping layers of rolling pixel hills with stepped pixel slopes in two flat green-teal tones, the nearer ' +
-      'layer darker, with a few tiny pixel trees on the ridges. The hills reach the bottom edge. No buildings, ' +
-      'no sun, no text, no border.',
+      'Authentic 8-bit NES-era pixel art night background for a side-scrolling game: crisp square pixels on a strict ' +
+      'pixel grid, small fine pixels, tiny limited palette, hard pixel edges, no anti-aliasing, no gradients, ' +
+      'no dithering. The upper two thirds are one single perfectly flat dark navy blue night sky colour (#0b1030), ' +
+      'completely empty: no stars, no moon, no clouds. The bottom third is two overlapping layers of smooth low ' +
+      'rolling hill silhouettes with stepped pixel slopes in two flat very dark blue tones, the nearer layer darker. ' +
+      'Very simple and calm, no trees, no buildings, no lights, no text, no border.',
     ground:
-      'Authentic 8-bit NES-era pixel art ground texture for a side-scrolling game, flat front view filling the ' +
-      'entire image edge to edge: crisp square pixels on a strict pixel grid, small fine pixels, tiny limited palette, ' +
-      'hard pixel edges, no gradients. The top third is green grass in two flat greens with small scattered pixel ' +
-      'tufts and a jagged pixel fringe at its lower edge, below it brown dirt with a sparse pattern of darker pixel ' +
-      'specks and a few small pixel stones. Perfectly horizontal layers, no sky, no objects, no text, no border.',
+      'Authentic 8-bit NES-era pixel art ground texture at night for a side-scrolling game, flat front view filling ' +
+      'the entire image edge to edge: crisp square pixels on a strict pixel grid, small fine pixels, tiny limited ' +
+      'palette, hard pixel edges, no gradients. The top third is plain flat dark muted green grass with a jagged ' +
+      'pixel fringe at its lower edge, below it plain flat dark brown dirt with only a very sparse pattern of darker ' +
+      'pixel specks. Very simple and calm. Perfectly horizontal layers, no sky, no objects, no text, no border.',
   },
 }[STYLE_NAME];
 const PIXEL_ART = STYLE_NAME === '8bit';
