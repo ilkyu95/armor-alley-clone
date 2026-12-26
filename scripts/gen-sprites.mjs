@@ -96,20 +96,20 @@ const BG = {
       'no objects, no text, no border.',
   },
 }[STYLE_NAME];
-// 8-bit sprites are stored as chunky pixels: downsampled by this factor, then
-// scaled back up with nearest-neighbour so the game's smoothing can't blur them.
-const PIXEL = STYLE_NAME === '8bit' ? 3 : 1;
+const PIXEL_ART = STYLE_NAME === '8bit';
 const TEAM = 'The paintwork is a strong saturated royal blue (#3b82d9) with dark grey metal details.';
 const sprite = (subject) =>
   `${subject} ${STYLE} Background: perfectly flat uniform solid magenta ${KEY}, nothing else.`;
 
 /**
+ * cells: (8bit style) pixel-grid width requested for the whole image.
  * out: [fileName, width px, variant] — variant: blue (as generated) | red |
  * neutral (team colour desaturated) | dead (dark burnt grey).
  */
 const SPRITES = [
   {
     name: 'heli',
+    cells: 80,
     size: '1536x1024',
     prompt: sprite(
       `An attack helicopter gunship seen exactly from the side, nose pointing right, tail rotor on the left, ` +
@@ -119,6 +119,7 @@ const SPRITES = [
   },
   {
     name: 'tank',
+    cells: 64,
     size: '1536x1024',
     prompt: sprite(
       `A main battle tank seen exactly from the side, facing right, long cannon pointing right, caterpillar tracks with road wheels. ${TEAM}`,
@@ -127,6 +128,7 @@ const SPRITES = [
   },
   {
     name: 'missileLauncher',
+    cells: 56,
     size: '1536x1024',
     prompt: sprite(
       `A tracked mobile anti-aircraft missile launcher vehicle seen exactly from the side, facing right, ` +
@@ -136,6 +138,7 @@ const SPRITES = [
   },
   {
     name: 'van',
+    cells: 52,
     size: '1536x1024',
     prompt: sprite(
       `A boxy armoured military supply van / truck with four chunky wheels and a small radar dish on the roof, ` +
@@ -145,6 +148,7 @@ const SPRITES = [
   },
   {
     name: 'infantry',
+    cells: 24,
     size: '1024x1536',
     prompt: sprite(
       `A single infantry soldier walking to the right, full body from helmet to boots, seen from the side, holding a rifle. ` +
@@ -154,6 +158,7 @@ const SPRITES = [
   },
   {
     name: 'engineer',
+    cells: 24,
     size: '1024x1536',
     prompt: sprite(
       `A single combat engineer walking to the right, full body from helmet to boots, seen from the side, ` +
@@ -164,6 +169,7 @@ const SPRITES = [
   },
   {
     name: 'paratrooper',
+    cells: 32,
     size: '1024x1536',
     prompt: sprite(
       `A paratrooper soldier hanging under an open round white parachute canopy with thin suspension lines, full figure, seen from the side. ` +
@@ -173,6 +179,7 @@ const SPRITES = [
   },
   {
     name: 'turret',
+    cells: 44,
     size: '1024x1024',
     prompt: sprite(
       `A fixed anti-aircraft gun turret emplacement: a low ring of sandbags and a concrete pedestal with a twin-barrel ` +
@@ -188,6 +195,7 @@ const SPRITES = [
   },
   {
     name: 'balloon',
+    cells: 48,
     size: '1536x1024',
     prompt: sprite(
       `A barrage balloon (fat blimp-shaped defensive balloon with three tail fins on the left), seen exactly from the side, ` +
@@ -197,6 +205,7 @@ const SPRITES = [
   },
   {
     name: 'base',
+    cells: 150,
     size: '1536x1024',
     prompt: sprite(
       `A fortified military headquarters building seen exactly from the side: reinforced grey concrete command bunker ` +
@@ -207,6 +216,7 @@ const SPRITES = [
   },
   {
     name: 'bunker',
+    cells: 64,
     size: '1536x1024',
     prompt: sprite(
       `A small low concrete pillbox bunker seen exactly from the side: weathered grey rounded concrete dome with a dark ` +
@@ -216,6 +226,7 @@ const SPRITES = [
   },
   {
     name: 'bunker_rubble',
+    cells: 64,
     size: '1536x1024',
     prompt: sprite(
       `The destroyed ruins of a small concrete pillbox bunker seen from the side: a low heap of broken grey concrete ` +
@@ -225,6 +236,7 @@ const SPRITES = [
   },
   {
     name: 'pad',
+    cells: 120,
     size: '1536x1024',
     prompt: sprite(
       `A helicopter landing pad seen exactly from the side at ground level: a very wide, very thin low grey concrete ` +
@@ -235,6 +247,7 @@ const SPRITES = [
   },
   {
     name: 'missile',
+    cells: 32,
     size: '1536x1024',
     prompt: sprite(
       `A single small guided missile flying to the right, seen exactly from the side: slim white body, red nose cone, ` +
@@ -244,6 +257,7 @@ const SPRITES = [
   },
   {
     name: 'explosion',
+    cells: 48,
     size: '1024x1024',
     prompt: sprite(
       `A single round fiery explosion burst: bright white-yellow core, orange fireball, dark red edges and a few ` +
@@ -253,6 +267,7 @@ const SPRITES = [
   },
   {
     name: 'bg_sky',
+    cells: 240,
     size: '1536x1024',
     opaque: true,
     prompt: BG.sky,
@@ -261,6 +276,7 @@ const SPRITES = [
   },
   {
     name: 'ground',
+    cells: 120,
     size: '1536x1024',
     opaque: true,
     prompt: BG.ground,
@@ -275,7 +291,16 @@ const SPRITES = [
 const exists = (p) => access(p).then(() => true, () => false);
 
 async function generate(spec) {
-  const body = { model: MODEL, prompt: spec.prompt, size: spec.size, quality: QUALITY, n: 1 };
+  let prompt = spec.prompt;
+  if (PIXEL_ART && spec.cells) {
+    // ask for a grid close to the on-screen size (about one cell per world unit),
+    // so the game never has to shrink the art below its own pixel grid
+    const [w, h] = spec.size.split('x').map(Number);
+    prompt +=
+      ` Extremely low resolution: the entire image is a ${spec.cells}x${Math.round((spec.cells * h) / w)} pixel grid, ` +
+      `and every pixel is one big uniform square block. Do not add finer detail than that grid allows.`;
+  }
+  const body = { model: MODEL, prompt, size: spec.size, quality: QUALITY, n: 1 };
   for (let attempt = 1; ; attempt++) {
     const res = await fetch(`${BASE_URL}/images/generations`, {
       method: 'POST',
@@ -384,12 +409,123 @@ function recolor(px, variant) {
   }
 }
 
+/**
+ * Pixel art from the model is drawn as big square cells on a (non-integer)
+ * grid. Finds that grid's cell size and offset from where colour edges fall:
+ * edges at multiples of the true period p all share one phase, so the
+ * resultant length of sum(e[x] * exp(2*pi*i*x/p)) peaks at p (and at p/2, p/3…;
+ * the largest near-maximal period is the real cell).
+ */
+function detectGrid(px, W, H) {
+  const ex = new Float64Array(W), ey = new Float64Array(H);
+  for (let y = 1; y < H; y++) {
+    for (let x = 1; x < W; x++) {
+      const i = (y * W + x) * 4, l = i - 4, u = i - W * 4;
+      if (Math.abs(px[i] - px[l]) + Math.abs(px[i + 1] - px[l + 1]) + Math.abs(px[i + 2] - px[l + 2]) > 60) ex[x]++;
+      if (Math.abs(px[i] - px[u]) + Math.abs(px[i + 1] - px[u + 1]) + Math.abs(px[i + 2] - px[u + 2]) > 60) ey[y]++;
+    }
+  }
+  const resultant = (e, p) => {
+    let re = 0, im = 0, tot = 0;
+    for (let x = 0; x < e.length; x++) {
+      if (!e[x]) continue;
+      const a = (2 * Math.PI * x) / p;
+      re += e[x] * Math.cos(a); im += e[x] * Math.sin(a); tot += e[x];
+    }
+    return { r: Math.hypot(re, im) / (tot || 1), phase: ((Math.atan2(im, re) / (2 * Math.PI)) * p + p) % p };
+  };
+  let scores = [], max = 0;
+  for (let p = 4; p <= 64; p += 0.01) {
+    const r = resultant(ex, p).r + resultant(ey, p).r;
+    scores.push([p, r]);
+    if (r > max) max = r;
+  }
+  let cell = scores[0][0];
+  for (const [p, r] of scores) if (r >= 0.85 * max) cell = p; // largest near-max period
+  // refine to the local peak around the pick
+  let best = 0;
+  for (const [p, r] of scores) if (Math.abs(p - cell) < 0.3 && r > best) { best = r; cell = p; }
+  return { cell, x0: resultant(ex, cell).phase, y0: resultant(ey, cell).phase, confidence: best / 2 };
+}
+
+/** Rebuilds the native low-res image: one output pixel per grid cell (median of the cell's core). */
+function sampleCells(px, W, H, grid) {
+  const { cell, x0, y0 } = grid;
+  const cols = Math.floor((W - x0) / cell), rows = Math.floor((H - y0) / cell);
+  const out = Buffer.alloc(cols * rows * 4);
+  const m = cell * 0.25; // skip the blurry rim of each cell
+  const med = (a) => a.sort((p, q) => p - q)[a.length >> 1];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const xa = Math.ceil(x0 + c * cell + m), xb = Math.floor(x0 + (c + 1) * cell - m);
+      const ya = Math.ceil(y0 + r * cell + m), yb = Math.floor(y0 + (r + 1) * cell - m);
+      const ch = [[], [], []];
+      for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) {
+        const i = (y * W + x) * 4;
+        ch[0].push(px[i]); ch[1].push(px[i + 1]); ch[2].push(px[i + 2]);
+      }
+      const o = (r * cols + c) * 4;
+      out[o] = med(ch[0]); out[o + 1] = med(ch[1]); out[o + 2] = med(ch[2]); out[o + 3] = 255;
+    }
+  }
+  return { data: out, width: cols, height: rows };
+}
+
+/** 8-bit path: snap to the art's own pixel grid so every outline stays exactly one cell wide. */
+async function processPixelArt(spec, rawPath) {
+  const { data, info } = await sharp(rawPath).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const grid = detectGrid(data, info.width, info.height);
+  const low = sampleCells(data, info.width, info.height, grid);
+  const raw = { width: low.width, height: low.height, channels: 4 };
+  let base;
+  if (spec.opaque) {
+    let img = sharp(low.data, { raw });
+    if (spec.crop) {
+      const top = Math.round(low.height * spec.crop[0]);
+      img = img.extract({ left: 0, top, width: low.width, height: Math.round(low.height * spec.crop[1]) - top });
+    }
+    base = await img.png().toBuffer();
+  } else {
+    // hard key: a cell is either backdrop or sprite, never a blend
+    const d = low.data, k = [d[0], d[1], d[2]];
+    for (let i = 0; i < d.length; i += 4) {
+      const magenta = Math.min(d[i], d[i + 2]) - d[i + 1];
+      if (Math.hypot(d[i] - k[0], d[i + 1] - k[1], d[i + 2] - k[2]) < 110 || magenta > 110) d[i + 3] = 0;
+    }
+    // drop leftover purple fringe cells on the silhouette edge
+    const W = low.width, clear = [];
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] === 0 || Math.min(d[i], d[i + 2]) - d[i + 1] < 30) continue;
+      const x = (i / 4) % W;
+      const open = (j) => j < 0 || j >= d.length || d[j + 3] === 0;
+      if ((x > 0 && open(i - 4)) || (x < W - 1 && open(i + 4)) || open(i - W * 4) || open(i + W * 4)) clear.push(i);
+    }
+    for (const i of clear) d[i + 3] = 0;
+    base = await sharp(d, { raw }).trim({ threshold: 1 }).png().toBuffer();
+  }
+  for (const [file, width, variant] of spec.out) {
+    const { data: px, info: bi } = await sharp(base).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    recolor(px, variant);
+    // stored at native resolution (one image pixel per art pixel); the renderer
+    // must scale by whole numbers with smoothing off. `width` is unused here.
+    void width;
+    let out = sharp(px, { raw: bi });
+    if (variant === 'opaque') out = out.removeAlpha();
+    const buf = await out.webp({ lossless: true, effort: 6 }).toBuffer();
+    await writeFile(resolve(OUT_DIR, `${file}.webp`), buf);
+    console.log(
+      `  ${file}.webp  ${bi.width}x${bi.height} cells  (grid ${grid.cell.toFixed(2)}px, conf ${grid.confidence.toFixed(2)})  ${(buf.length / 1024).toFixed(1)} KB`,
+    );
+  }
+}
+
 async function processSpec(spec) {
   const rawPath = resolve(RAW_DIR, `${spec.name}.png`);
   if (!(await exists(rawPath))) {
     console.log(`  ${spec.name}: no raw image, skipped`);
     return;
   }
+  if (PIXEL_ART) return processPixelArt(spec, rawPath);
   let base;
   if (spec.opaque) {
     let img = sharp(rawPath).removeAlpha();
@@ -407,23 +543,16 @@ async function processSpec(spec) {
   }
   for (const [file, width, variant] of spec.out) {
     const { data, info } = await sharp(base)
-      .resize({ width: Math.round(width / PIXEL), kernel: PIXEL > 1 ? 'nearest' : 'lanczos3' })
+      .resize({ width, kernel: 'lanczos3' })
       .ensureAlpha()
       .raw()
       .toBuffer({ resolveWithObject: true });
     recolor(data, variant);
-    if (PIXEL > 1) for (let i = 3; i < data.length; i += 4) data[i] = data[i] < 128 ? 0 : 255;
     let out = sharp(data, { raw: info });
-    if (PIXEL > 1) {
-      // re-wrap: sharp applies resize before reading raw input options otherwise
-      out = sharp(await out.png().toBuffer()).resize({ width: info.width * PIXEL, kernel: 'nearest' });
-    }
     if (variant === 'opaque') out = out.removeAlpha();
-    const buf = await out
-      .webp(PIXEL > 1 ? { lossless: true, effort: 6 } : { quality: variant === 'opaque' ? 82 : 90, alphaQuality: 95, effort: 6 })
-      .toBuffer();
+    const buf = await out.webp({ quality: variant === 'opaque' ? 82 : 90, alphaQuality: 95, effort: 6 }).toBuffer();
     await writeFile(resolve(OUT_DIR, `${file}.webp`), buf);
-    console.log(`  ${file}.webp  ${info.width * PIXEL}x${info.height * PIXEL}  ${(buf.length / 1024).toFixed(1)} KB`);
+    console.log(`  ${file}.webp  ${info.width}x${info.height}  ${(buf.length / 1024).toFixed(1)} KB`);
   }
 }
 
