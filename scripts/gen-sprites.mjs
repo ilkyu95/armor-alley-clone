@@ -3,12 +3,12 @@
 //
 //   OPENAI_API_KEY=sk-... node scripts/gen-sprites.mjs            # generate missing + process all
 //   node scripts/gen-sprites.mjs --only tank,heli --force         # regenerate specific sprites
-//   node scripts/gen-sprites.mjs --process-only                   # redo post-processing from art/raw
+//   node scripts/gen-sprites.mjs --process-only                   # redo post-processing from art/raw-<style>
 //
 // Env: OPENAI_IMAGE_MODEL (default gpt-image-2), OPENAI_IMAGE_QUALITY (default medium),
 //      OPENAI_BASE_URL (default https://api.openai.com/v1).
 //
-// Raw API output is cached in art/raw/ (gitignored) so post-processing can be
+// Raw API output is cached in art/raw-<style>/ (gitignored) so post-processing can be
 // tuned without paying for new generations. Only blue-team art is generated;
 // red/neutral variants are derived by recolouring so both sides match exactly.
 import { mkdir, readFile, writeFile, access } from 'node:fs/promises';
@@ -17,13 +17,14 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-// --style lofi generates a flat, low-detail variant. Each style keeps its own
+// --style painted|lofi generate alternative looks (the game's renderer expects
+// the default, 8bit). Each style keeps its own
 // raw cache; --out <dir> writes the processed sprites somewhere other than the
 // game's asset folder (for previewing a style before adopting it).
 const argv = process.argv.slice(2);
 const argValue = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
-const STYLE_NAME = argValue('--style') ?? 'painted';
-const RAW_DIR = resolve(ROOT, STYLE_NAME === 'painted' ? 'art/raw' : `art/raw-${STYLE_NAME}`);
+const STYLE_NAME = argValue('--style') ?? '8bit'; // the game's renderer expects the 8bit style
+const RAW_DIR = resolve(ROOT, `art/raw-${STYLE_NAME}`);
 const OUT_DIR = resolve(ROOT, argValue('--out') ?? 'src/assets/sprites');
 
 const MODEL = process.env.OPENAI_IMAGE_MODEL ?? 'gpt-image-2';

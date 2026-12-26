@@ -1,5 +1,5 @@
 /**
- * Optional painted sprites ("enhanced" graphics). Render-layer only.
+ * Optional 8-bit pixel-art sprites ("enhanced" graphics). Render-layer only.
  *
  * Images live in src/assets/sprites/*.webp and are produced by
  * scripts/gen-sprites.mjs. The glob is resolved at build time, so the game
@@ -50,31 +50,48 @@ export function saveGraphicsMode(mode: GraphicsMode): void {
   }
 }
 
+/** World units covered by one art pixel at scale 1 (sprites are drawn ~2 art pixels per unit). */
+const UNITS_PER_CELL = 0.5;
+
 /**
- * Draws `img` scaled to `width` screen pixels (height follows the aspect
- * ratio). (x, y) is the anchor point; anchorX/anchorY are 0..1 fractions of
- * the sprite (0.5, 1 = bottom-center). `flip` mirrors horizontally.
+ * Screen pixels per art pixel for the current camera. Pixel art only survives
+ * whole-number scaling (anything else makes one-pixel outlines uneven), so
+ * this is 1, 2, 3…; on small canvases it drops to an exact half, which is
+ * drawn smoothed (a clean 2:1 average).
+ */
+export function pixelScale(camScale: number): number {
+  const ideal = camScale * UNITS_PER_CELL;
+  return ideal < 0.7 ? 0.5 : Math.max(1, Math.round(ideal));
+}
+
+/**
+ * Draws `img` at `k` screen pixels per art pixel, snapped to whole pixels.
+ * (x, y) is the anchor point; anchorX/anchorY are 0..1 fractions of the
+ * sprite (0.5, 1 = bottom-center). `flip` mirrors horizontally.
+ * Returns the drawn height in screen pixels.
  */
 export function blit(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement,
   x: number,
   y: number,
-  width: number,
+  k: number,
   anchorX = 0.5,
   anchorY = 1,
   flip = false,
   rotation = 0,
-): void {
-  const height = (width * img.naturalHeight) / img.naturalWidth;
+): number {
+  const width = img.naturalWidth * k;
+  const height = img.naturalHeight * k;
   if (!flip && rotation === 0) {
-    ctx.drawImage(img, x - width * anchorX, y - height * anchorY, width, height);
-    return;
+    ctx.drawImage(img, Math.round(x - width * anchorX), Math.round(y - height * anchorY), width, height);
+    return height;
   }
   ctx.save();
-  ctx.translate(x, y);
+  ctx.translate(Math.round(x), Math.round(y));
   if (rotation !== 0) ctx.rotate(rotation);
   if (flip) ctx.scale(-1, 1);
-  ctx.drawImage(img, -width * anchorX, -height * anchorY, width, height);
+  ctx.drawImage(img, Math.round(-width * anchorX), Math.round(-height * anchorY), width, height);
   ctx.restore();
+  return height;
 }

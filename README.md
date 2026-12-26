@@ -51,16 +51,18 @@ node scripts/check-dist.mjs  # 빌드 산출물 file:// 동작 확인
 두 가지 그래픽을 모두 쓸 수 있습니다. 시작 화면이나 게임 중에 `G`로 전환하며, 선택은 브라우저에 저장됩니다.
 
 - **CLASSIC** — 캔버스 도형으로 그린 원래 그래픽
-- **ENHANCED** — OpenAI 이미지 모델로 생성한 스프라이트 (`src/assets/sprites/*.webp`, 빌드 시 `dist/index.html`에 인라인)
+- **ENHANCED** — OpenAI 이미지 모델로 생성한 8bit 픽셀아트 스프라이트 (`src/assets/sprites/*.webp`, 빌드 시 `dist/index.html`에 인라인)
+
+픽셀아트는 윤곽선이 깨지지 않도록 화면 크기에 맞는 정수 배율(작은 화면에서는 정확히 1/2)로만 그립니다. 그래서 창 크기에 따라 유닛의 겉보기 크기가 조금 달라집니다(판정 크기는 그대로).
 
 스프라이트를 다시 만들려면:
 
 ```bash
-OPENAI_API_KEY=sk-... npm run sprites                       # 없는 것만 생성 + 후처리
+OPENAI_API_KEY=sk-... npm run sprites                         # 없는 것만 생성 + 후처리
 OPENAI_API_KEY=sk-... npm run sprites -- --only tank --force  # 특정 스프라이트 재생성
-npm run sprites -- --process-only                           # art/raw 원본으로 후처리만 다시
+npm run sprites -- --process-only                             # art/raw-8bit 원본으로 후처리만 다시
 ```
 
-블루 팀 그림만 생성하고, 레드/중립 색상은 후처리에서 팀 색만 바꿔 만듭니다. 프롬프트·크기는 `scripts/gen-sprites.mjs`의 `SPRITES` 목록에 있습니다. 스프라이트 파일이 없으면 해당 대상은 자동으로 CLASSIC 도형으로 그려집니다(폭탄·총알은 항상 도형).
+블루 팀 그림만 생성하고, 레드/중립 색상은 후처리에서 팀 색만 바꿔 만듭니다. 후처리는 생성된 그림의 픽셀 격자를 찾아 칸 하나를 이미지 픽셀 하나로 옮깁니다(리사이즈 없음). 프롬프트는 `scripts/gen-sprites.mjs`의 `SPRITES` 목록에 있습니다. 스프라이트 파일이 없으면 해당 대상은 자동으로 CLASSIC 도형으로 그려집니다(폭탄·총알은 항상 도형).
 
 구조와 마일스톤은 [PLAN.md](PLAN.md) 참조.

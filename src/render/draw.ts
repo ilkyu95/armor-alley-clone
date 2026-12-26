@@ -12,7 +12,7 @@ import {
   type StructureSide,
 } from '../world/constants';
 import type { World } from '../world/world';
-import { blit, getSprite, type GraphicsMode } from './sprites';
+import { blit, getSprite, pixelScale, type GraphicsMode } from './sprites';
 
 export const SIDE_COLOR: Record<Side, string> = { left: '#3b82d9', right: '#c94434' };
 const STRUCT_COLOR: Record<StructureSide, string> = {
@@ -23,6 +23,8 @@ const STRUCT_COLOR: Record<StructureSide, string> = {
 
 /** Current frame's graphics mode; set by drawWorld, read by sprite(). */
 let enhanced = false;
+/** Screen pixels per sprite art pixel this frame (see pixelScale). */
+let px = 1;
 
 /** Sprite for `name` when enhanced graphics are on and the image is ready. */
 function sprite(name: string): HTMLImageElement | undefined {
@@ -38,6 +40,9 @@ export function drawWorld(
   mode: GraphicsMode = 'classic',
 ): void {
   enhanced = mode === 'enhanced';
+  px = pixelScale(cam.scale);
+  ctx.imageSmoothingEnabled = px < 1; // keep pixel art crisp at whole-number scales
+  ctx.imageSmoothingQuality = 'high';
   drawBackground(ctx, cam, width, height);
   drawBases(ctx, cam);
   for (const b of world.bunkers) drawBunker(ctx, cam, b);
@@ -51,8 +56,10 @@ export function drawWorld(
     const boom = sprite('explosion');
     if (boom) {
       ctx.globalAlpha = Math.min(1, (1 - t) * 1.6);
+      // grows in whole-pixel-scale steps
       const size = e.radius * (1.2 + 2.2 * t) * cam.scale;
-      blit(ctx, boom, cam.sx(e.x), cam.sy(e.y), size, 0.5, 0.5);
+      const k = px * Math.max(1, Math.round(size / (boom.naturalWidth * px)));
+      blit(ctx, boom, cam.sx(e.x), cam.sy(e.y), k, 0.5, 0.5);
       ctx.globalAlpha = 1;
       continue;
     }
@@ -98,41 +105,49 @@ function drawPaintedBackground(
   const ground = sprite('ground');
   if (!sky || !ground) return false;
   const gy = cam.groundScreenY;
-  // distant scenery scrolls slower than the battlefield (parallax)
-  tileMirrored(ctx, sky, -cam.x * cam.scale * 0.25, 0, gy, width);
-  // ground art overlaps the ground line slightly so grass tufts cover unit feet
-  const lip = 4 * cam.scale;
-  tileMirrored(ctx, ground, -cam.x * cam.scale, gy - lip, height - gy + lip, width);
+  // sky: flat colour from the art's top-left pixel, then the scenery strip
+  // anchored to the ground line; distant scenery scrolls slower (parallax)
+  ctx.drawImage(sky, 0, 0, 1, 1, 0, 0, width, gy);
+  const skyK = Math.max(1, Math.round(gy / sky.naturalHeight));
+  tileMirrored(ctx, sky, -cam.x * cam.scale * 0.25, gy - sky.naturalHeight * skyK, skyK, width);
+  // ground: dirt colour from the art's bottom-left pixel, grass strip on top
+  ctx.drawImage(ground, 0, ground.naturalHeight - 1, 1, 1, 0, gy, width, height - gy);
+  const groundK = Math.max(1, Math.round((height - gy) / ground.naturalHeight));
+  tileMirrored(ctx, ground, -cam.x * cam.scale, gy - groundK, groundK, width);
   return true;
 }
 
 /**
- * Tiles `img` horizontally at the given height, mirroring every other tile so
- * the seams always match even though the art itself isn't seamless.
+ * Tiles `img` horizontally at `k` screen pixels per art pixel, mirroring every
+ * other tile so the seams always match even though the art isn't seamless.
  */
 function tileMirrored(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement,
   offsetX: number,
   y: number,
-  h: number,
+  k: number,
   width: number,
 ): void {
-  const w = Math.ceil((h * img.naturalWidth) / img.naturalHeight);
-  if (w <= 0) return;
+  const smooth = ctx.imageSmoothingEnabled;
+  ctx.imageSmoothingEnabled = false;
+  const w = img.naturalWidth * k;
+  const h = img.naturalHeight * k;
+  y = Math.round(y);
   const first = Math.floor(-offsetX / w);
   for (let i = first; offsetX + i * w < width; i++) {
     const x = Math.round(offsetX + i * w);
     if (i % 2 === 0) {
-      ctx.drawImage(img, x, y, w + 1, h);
+      ctx.drawImage(img, x, y, w, h);
     } else {
       ctx.save();
       ctx.translate(x + w, y);
       ctx.scale(-1, 1);
-      ctx.drawImage(img, -1, 0, w + 1, h);
+      ctx.drawImage(img, 0, 0, w, h);
       ctx.restore();
     }
   }
+  ctx.imageSmoothingEnabled = smooth;
 }
 
 function drawFlag(
@@ -165,7 +180,7 @@ function drawBases(ctx: CanvasRenderingContext2D, cam: Camera): void {
     const baseImg = sprite(`base_${side}`);
     if (baseImg) {
       // art faces right (toward the enemy for the left side)
-      blit(ctx, baseImg, bx, gy + 2 * s, 130 * s, 0.5, 1, side === 'right');
+      blit(ctx, baseImg, bx, gy + px, px * 2, 0.5, 1, side === 'right');
     } else {
       // building
       ctx.fillStyle = '#7d7464';
@@ -184,18 +199,26 @@ function drawBases(ctx: CanvasRenderingContext2D, cam: Camera): void {
     }
 
     // landing pad
-    const px = cam.sx(PAD_X[side]);
+    const padX = cam.sx(PAD_X[side]);
     const padImg = sprite('pad');
     if (padImg) {
-      blit(ctx, padImg, px, gy + 3 * s, PAD_HALF_WIDTH * 2.2 * s);
+      // the art's width rarely matches the pad: draw its left end and its right
+      // end, each cropped to half the pad, so the beacons sit on the pad's edges
+      const cells = Math.min(padImg.naturalWidth, Math.ceil((PAD_HALF_WIDTH * s) / px) + 4);
+      const w = cells * px;
+      const h = padImg.naturalHeight * px;
+      const cx = Math.round(padX);
+      const top = Math.round(gy + px - h);
+      ctx.drawImage(padImg, 0, 0, cells, padImg.naturalHeight, cx - w, top, w, h);
+      ctx.drawImage(padImg, padImg.naturalWidth - cells, 0, cells, padImg.naturalHeight, cx, top, w, h);
       continue;
     }
     ctx.fillStyle = '#555';
-    ctx.fillRect(px - PAD_HALF_WIDTH * s, gy - 4 * s, PAD_HALF_WIDTH * 2 * s, 4 * s);
+    ctx.fillRect(padX - PAD_HALF_WIDTH * s, gy - 4 * s, PAD_HALF_WIDTH * 2 * s, 4 * s);
     ctx.fillStyle = '#ffd23e';
     ctx.font = `${Math.max(8, 10 * s)}px monospace`;
     ctx.textAlign = 'center';
-    ctx.fillText('H', px, gy - 8 * s);
+    ctx.fillText('H', padX, gy - 8 * s);
     ctx.textAlign = 'left';
   }
 }
@@ -206,8 +229,8 @@ function drawBunker(ctx: CanvasRenderingContext2D, cam: Camera, b: Bunker): void
   const gy = cam.groundScreenY;
   const bunkerImg = sprite(b.dead ? 'bunker_rubble' : 'bunker');
   if (bunkerImg) {
-    blit(ctx, bunkerImg, x, gy + 2 * s, (b.dead ? 50 : 54) * s);
-    if (!b.dead) drawFlag(ctx, x + 12 * s, gy - 18 * s, gy - 40 * s, s, STRUCT_COLOR[b.side]);
+    const h = blit(ctx, bunkerImg, x, gy + px, px);
+    if (!b.dead) drawFlag(ctx, x + 10 * s, gy - h * 0.9, gy - h * 0.9 - 20 * s, s, STRUCT_COLOR[b.side]);
     return;
   }
   if (b.dead) {
@@ -243,9 +266,10 @@ function drawTurret(ctx: CanvasRenderingContext2D, cam: Camera, t: Turret): void
   const x = cam.sx(t.x);
   const gy = cam.groundScreenY;
   const turretImg = sprite(t.dead ? 'turret_dead' : `turret_${t.side}`);
+  let spriteH = 0;
   if (turretImg) {
     // art aims up-right; the right side's turrets face the other way
-    blit(ctx, turretImg, x, gy + 2 * s, 34 * s, 0.5, 1, t.side === 'right');
+    spriteH = blit(ctx, turretImg, x, gy + px, px, 0.5, 1, t.side === 'right');
   } else {
     const color = t.dead ? '#5a5a5a' : STRUCT_COLOR[t.side];
     // base pedestal
@@ -264,7 +288,7 @@ function drawTurret(ctx: CanvasRenderingContext2D, cam: Camera, t: Turret): void
   }
   if (!t.dead && t.hp < t.maxHp) {
     ctx.fillStyle = '#000';
-    const barY = gy - (turretImg ? 40 : 30) * s;
+    const barY = turretImg ? gy - spriteH - 6 * s : gy - 30 * s;
     ctx.fillRect(x - 10 * s, barY, 20 * s, 3 * s);
     ctx.fillStyle = '#3fbf3f';
     ctx.fillRect(x - 10 * s, barY, 20 * s * (t.hp / t.maxHp), 3 * s);
@@ -291,7 +315,7 @@ function drawBalloon(
   ctx.stroke();
   const balloonImg = sprite(`balloon_${b.side}`);
   if (balloonImg) {
-    blit(ctx, balloonImg, x, y, 38 * s, 0.5, 0.5);
+    blit(ctx, balloonImg, x, y, px, 0.5, 0.5);
     return;
   }
   // gas bag + fins
@@ -305,15 +329,6 @@ function drawBalloon(
   ctx.fill();
 }
 
-/** On-screen sprite widths in world units (a bit larger than the hitboxes). */
-const UNIT_SPRITE_WIDTH: Record<GroundUnit['type'], number> = {
-  tank: 50,
-  missileLauncher: 44,
-  van: 42,
-  infantry: 11,
-  engineer: 11,
-};
-
 function drawUnit(ctx: CanvasRenderingContext2D, cam: Camera, u: GroundUnit): void {
   const s = cam.scale;
   const x = cam.sx(u.x);
@@ -322,9 +337,10 @@ function drawUnit(ctx: CanvasRenderingContext2D, cam: Camera, u: GroundUnit): vo
   ctx.fillStyle = color;
 
   const unitImg = sprite(`${u.type}_${u.side}`);
+  let spriteH = 0;
   if (unitImg) {
     // art faces right; the right side advances leftward
-    blit(ctx, unitImg, x, gy + 1.5 * s, UNIT_SPRITE_WIDTH[u.type] * s, 0.5, 1, u.side === 'right');
+    spriteH = blit(ctx, unitImg, x, gy + px, px, 0.5, 1, u.side === 'right');
   } else switch (u.type) {
     case 'tank': {
       ctx.fillRect(x - 18 * s, gy - 12 * s, 36 * s, 8 * s); // hull
@@ -373,7 +389,7 @@ function drawUnit(ctx: CanvasRenderingContext2D, cam: Camera, u: GroundUnit): vo
 
   // health bar when damaged
   if (u.hp < u.maxHp) {
-    const barY = gy - (unitImg ? 30 : 24) * s;
+    const barY = unitImg ? gy - spriteH - 6 * s : gy - 24 * s;
     ctx.fillStyle = '#000';
     ctx.fillRect(x - 14 * s, barY, 28 * s, 3 * s);
     ctx.fillStyle = '#3fbf3f';
@@ -387,9 +403,8 @@ function drawHelicopter(ctx: CanvasRenderingContext2D, cam: Camera, h: Helicopte
   const y = cam.sy(h.y + h.h / 2); // body center
   const heliImg = sprite(`heli_${h.side}`);
   if (heliImg) {
-    // art faces right; nose dips slightly with forward speed
-    const tilt = Math.max(-0.22, Math.min(0.22, (h.vx / 260) * 0.22));
-    blit(ctx, heliImg, x, y + 1 * s, 66 * s, 0.5, 0.5, h.facing < 0, tilt);
+    // art faces right (no tilt: rotating pixel art would smear it)
+    blit(ctx, heliImg, x, y, px, 0.5, 0.5, h.facing < 0);
     return;
   }
   ctx.save();
@@ -449,7 +464,7 @@ function drawProjectile(ctx: CanvasRenderingContext2D, cam: Camera, p: Projectil
       const angle = Math.atan2(-p.vy, p.vx); // screen y is inverted
       const missileImg = sprite('missile');
       if (missileImg) {
-        blit(ctx, missileImg, x, y, 26 * s, 0.6, 0.5, false, angle);
+        blit(ctx, missileImg, x, y, px, 0.6, 0.5, false, angle);
         break;
       }
       ctx.save();
@@ -465,7 +480,7 @@ function drawProjectile(ctx: CanvasRenderingContext2D, cam: Camera, p: Projectil
     case 'paratrooper': {
       const paraImg = sprite(`paratrooper_${p.side}`);
       if (paraImg) {
-        blit(ctx, paraImg, x, y + 2 * s, 20 * s, 0.5, 1);
+        blit(ctx, paraImg, x, y + 2 * s, px, 0.5, 1);
         break;
       }
       ctx.strokeStyle = '#eee';
